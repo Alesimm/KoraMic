@@ -947,23 +947,44 @@ body {
   background: var(--danger);
 }
 
-/* Minimalist Vertical Fader */
+/* Studio Hardware Fader (Option 1) with scale marks and tactile notch thumb */
 .v-fader {
   position: relative;
-  width: 38px;
+  width: 66px;
   display: flex;
   justify-content: center;
   cursor: ns-resize;
   touch-action: none;
 }
 
+.fader-scale {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  padding: 1px 0;
+}
+
 .v-fader-bar {
   position: relative;
-  width: 4px;
+  width: 11px;
   height: 100%;
+  margin-left: 20px;
   border-radius: 999px;
-  background: var(--track);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
   overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 
 .v-fader-fill {
@@ -979,20 +1000,35 @@ body {
 
 .v-fader-thumb {
   position: absolute;
-  left: 50%;
-  width: 32px;
+  left: calc(50% + 10px);
+  width: 30px;
   height: 14px;
   border-radius: 4px;
-  background: var(--thumb-bg);
-  border: 1px solid var(--thumb-border);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+  background: #2b2e36;
+  border: 1px solid #535966;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
   transform: translate(-50%, 50%);
   pointer-events: none;
-  transition: transform 90ms ease, box-shadow 140ms ease;
+  display: grid;
+  place-items: center;
+  transition: transform 90ms ease, box-shadow 140ms ease, border-color 140ms ease;
+}
+
+:root[data-theme='light'] .v-fader-thumb {
+  background: #262930;
+  border-color: #464b57;
+}
+
+.thumb-notch {
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.92);
 }
 
 .v-fader:hover .v-fader-thumb {
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+  border-color: var(--accent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34);
 }
 
 .fader-label {
@@ -1010,39 +1046,55 @@ body {
   margin-top: 2px;
 }
 
+/* Unified Micro-LED Buttons (Option 1) */
 .soft-btn {
   background: var(--control-bg);
-  color: var(--text);
+  color: var(--text-muted);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 9px 8px;
+  padding: 9px 10px;
   font-family: inherit;
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .soft-btn:hover {
   background: var(--surface-hover);
   border-color: var(--border-strong);
+  color: var(--text);
 }
 
 .soft-btn:active {
   transform: scale(0.97);
 }
 
-.soft-btn[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-color: var(--accent);
-  font-weight: 600;
+.btn-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-soft);
+  opacity: 0.55;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
-.soft-btn.btn-mono[aria-pressed='true'] {
-  background: var(--mono-active-bg);
-  color: var(--mono-active-text);
-  border-color: var(--mono-active-bg);
+.soft-btn[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.soft-btn[aria-pressed='true'] .btn-led {
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 0 3px var(--accent-halo);
 }
 
 .mute-btn {
@@ -1288,15 +1340,15 @@ body {
 }
 
 .pad-axis-h {
-  left: 0;
-  right: 0;
+  left: 10px;
+  right: 10px;
   top: 50%;
   height: 1px;
 }
 
 .pad-axis-v {
-  top: 0;
-  bottom: 0;
+  top: 28px;
+  bottom: 28px;
   left: 50%;
   width: 1px;
 }
@@ -1307,13 +1359,17 @@ body {
   font-weight: 600;
   color: var(--text-muted);
   pointer-events: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--pad-bg);
+  z-index: 2;
 }
 
-.p-top { top: 8px; left: 50%; transform: translateX(-50%); }
-.p-bot { bottom: 8px; left: 50%; transform: translateX(-50%); }
-/* Placed cleanly ABOVE the horizontal center line so the line never cuts through the words */
-.p-left { left: 10px; top: calc(50% - 22px); }
-.p-right { right: 10px; top: calc(50% - 22px); }
+.p-top { top: 6px; left: 50%; transform: translateX(-50%); }
+.p-bot { bottom: 6px; left: 50%; transform: translateX(-50%); }
+/* Cleanly above the horizontal center line */
+.p-left { left: 8px; top: calc(50% - 23px); }
+.p-right { right: 8px; top: calc(50% - 23px); }
 
 .pad-dot {
   position: absolute;

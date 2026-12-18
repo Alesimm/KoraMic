@@ -115,7 +115,7 @@
               <div class="settings-update-box">
                 <div class="settings-update-head">
                   <span class="settings-row-title">Actualizaciones</span>
-                  <span id="app-version-label" class="version-tag">v0.7.0</span>
+                  <span id="app-version-label" class="version-tag">v0.7.1</span>
                 </div>
                 <span id="update-status-inline" class="settings-row-sub">Comprobación automática cada 30 min</span>
                 <button id="btn-check-updates" type="button" class="check-update-btn">
@@ -178,7 +178,7 @@
             ></div>
 
             <div
-              class="v-fader"
+              class="v-fader studio-fader"
               id="fader-gain"
               data-min="-24"
               data-max="24"
@@ -186,10 +186,15 @@
               data-guide-title="Ganancia del micrófono"
               data-guide-desc="Sube o baja la fuerza con la que entra tu voz. Haz doble clic en la barra para volver a 0.0 dB."
             >
+              <div class="fader-scale" aria-hidden="true">
+                <span>+24</span><span>+12</span><span>0</span><span>−12</span><span>−24</span>
+              </div>
               <div class="v-fader-bar">
                 <div id="fill-gain" class="v-fader-fill"></div>
               </div>
-              <div id="thumb-gain" class="v-fader-thumb"></div>
+              <div id="thumb-gain" class="v-fader-thumb">
+                <span class="thumb-notch"></span>
+              </div>
             </div>
           </div>
 
@@ -199,42 +204,46 @@
             <button
               id="btn-bus-a"
               type="button"
-              class="soft-btn"
+              class="soft-btn led-btn"
               aria-pressed="false"
               data-guide-title="Oír en A (Escucharte)"
               data-guide-desc="Activa este botón para escuchar tu propia voz en tus auriculares y notar al instante cada cambio de tono, EQ o efecto."
             >
-              Oír en A
+              <span class="btn-led"></span>
+              <span>Oír en A</span>
             </button>
             <button
               id="btn-bus-b"
               type="button"
-              class="soft-btn"
+              class="soft-btn led-btn"
               aria-pressed="true"
               data-guide-title="Oír en B (Korabus)"
               data-guide-desc="Envía tu voz ya procesada a la salida B (Korabus) para usarla en Discord, juegos o reuniones."
             >
-              Oír en B
+              <span class="btn-led"></span>
+              <span>Oír en B</span>
             </button>
             <button
               id="btn-mono"
               type="button"
-              class="soft-btn btn-mono"
+              class="soft-btn led-btn"
               aria-pressed="true"
               data-guide-title="Modo Mono"
               data-guide-desc="Centra tu micrófono por igual en ambos oídos (recomendado para la mayoría de micrófonos)."
             >
-              Mono
+              <span class="btn-led"></span>
+              <span>Mono</span>
             </button>
             <button
               id="btn-lowcut"
               type="button"
-              class="soft-btn btn-accent"
+              class="soft-btn led-btn"
               aria-pressed="true"
               data-guide-title="HPF (Filtro anti-retumbo)"
               data-guide-desc="Elimina vibraciones graves molestas del escritorio, ventiladores o golpes en el micrófono."
             >
-              HPF
+              <span class="btn-led"></span>
+              <span>HPF</span>
             </button>
           </div>
 
@@ -627,7 +636,7 @@
             <div class="bus-fader-col">
               <div id="out-bus-a" class="bus-db">0.0<span>dB</span></div>
               <div
-                class="v-fader bus-fader"
+                class="v-fader studio-fader bus-fader"
                 id="fader-bus-a"
                 data-min="-24"
                 data-max="12"
@@ -635,8 +644,11 @@
                 data-guide-title="Volumen Monitor (Bus A)"
                 data-guide-desc="Ajusta qué tan fuerte te escuchas a ti mismo en tus auriculares sin afectar lo que oyen los demás."
               >
+                <div class="fader-scale" aria-hidden="true">
+                  <span>+12</span><span>0</span><span>−12</span><span>−24</span>
+                </div>
                 <div class="v-fader-bar"><div id="fill-bus-a" class="v-fader-fill"></div></div>
-                <div id="thumb-bus-a" class="v-fader-thumb"></div>
+                <div id="thumb-bus-a" class="v-fader-thumb"><span class="thumb-notch"></span></div>
               </div>
               <span class="bus-foot"><strong>Monitor</strong> Bus A</span>
             </div>
@@ -644,7 +656,7 @@
             <div class="bus-fader-col">
               <div id="out-bus-b" class="bus-db">0.0<span>dB</span></div>
               <div
-                class="v-fader bus-fader"
+                class="v-fader studio-fader bus-fader"
                 id="fader-bus-b"
                 data-min="-24"
                 data-max="12"
@@ -652,8 +664,11 @@
                 data-guide-title="Volumen Korabus (Bus B)"
                 data-guide-desc="Controla el volumen final de tu voz que reciben Discord, juegos y reuniones."
               >
+                <div class="fader-scale" aria-hidden="true">
+                  <span>+12</span><span>0</span><span>−12</span><span>−24</span>
+                </div>
                 <div class="v-fader-bar"><div id="fill-bus-b" class="v-fader-fill"></div></div>
-                <div id="thumb-bus-b" class="v-fader-thumb"></div>
+                <div id="thumb-bus-b" class="v-fader-thumb"><span class="thumb-notch"></span></div>
               </div>
               <span class="bus-foot"><strong>Korabus</strong> Bus B</span>
             </div>
