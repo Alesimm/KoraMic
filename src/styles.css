@@ -371,6 +371,30 @@ body {
   opacity: 0.9;
 }
 
+.profile-io-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.profile-io-btn {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.profile-io-btn:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
 /* Right Top Bar Controls */
 .topbar-actions {
   display: flex;

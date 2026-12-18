@@ -148,6 +148,105 @@ fn default_rnnoise_amount() -> f32 {
     0.85
 }
 
+/// Compact mono Freeverb-style studio room reverb (zero per-block allocations).
+struct CompactReverb {
+    combs: [Vec<f32>; 4],
+    comb_idx: [usize; 4],
+    comb_lp: [f32; 4],
+    allpasses: [Vec<f32>; 2],
+    ap_idx: [usize; 2],
+}
+
+impl CompactReverb {
+    fn new(sample_rate: f32) -> Self {
+        let scale = (sample_rate / 48000.0).clamp(0.25, 2.0);
+        let mk = |n: usize| vec![0.0_f32; ((n as f32 * scale) as usize).max(16)];
+        Self {
+            combs: [mk(1557), mk(1617), mk(1491), mk(1422)],
+            comb_idx: [0; 4],
+            comb_lp: [0.0; 4],
+            allpasses: [mk(556), mk(441)],
+            ap_idx: [0; 2],
+        }
+    }
+
+    #[inline]
+    fn process(&mut self, input: f32) -> f32 {
+        let feedback = 0.78_f32;
+        let damp = 0.30_f32;
+        let mut acc = 0.0_f32;
+        for i in 0..4 {
+            let buf = &mut self.combs[i];
+            let idx = self.comb_idx[i];
+            let delayed = buf[idx];
+            self.comb_lp[i] = delayed * (1.0 - damp) + self.comb_lp[i] * damp;
+            buf[idx] = input + self.comb_lp[i] * feedback;
+            self.comb_idx[i] = (idx + 1) % buf.len();
+            acc += delayed;
+        }
+        let mut out = acc * 0.25;
+        for i in 0..2 {
+            let buf = &mut self.allpasses[i];
+            let idx = self.ap_idx[i];
+            let buf_out = buf[idx];
+            buf[idx] = out + buf_out * 0.5;
+            self.ap_idx[i] = (idx + 1) % buf.len();
+            out = buf_out - out;
+        }
+        out
+    }
+}
+
+/// Low-latency dual-tap Hann-windowed pitch shifter (-6 to +6 semitones).
+struct GranularPitchShifter {
+    buf: Vec<f32>,
+    write_pos: usize,
+    phase: f32,
+}
+
+impl GranularPitchShifter {
+    fn new() -> Self {
+        Self {
+            buf: vec![0.0; 2048],
+            write_pos: 0,
+            phase: 0.0,
+        }
+    }
+
+    #[inline]
+    fn read_linear(&self, delay: f32) -> f32 {
+        let len = self.buf.len() as f32;
+        let mut pos = (self.write_pos as f32) - delay;
+        while pos < 0.0 {
+            pos += len;
+        }
+        let idx0 = (pos as usize) % self.buf.len();
+        let idx1 = (idx0 + 1) % self.buf.len();
+        let frac = pos - pos.floor();
+        self.buf[idx0] * (1.0 - frac) + self.buf[idx1] * frac
+    }
+
+    #[inline]
+    fn process(&mut self, input: f32, semitones: f32) -> f32 {
+        let ratio = 2.0_f32.powf(semitones.clamp(-6.0, 6.0) / 12.0);
+        let window = 960.0_f32;
+        self.buf[self.write_pos] = input;
+
+        let d1 = self.phase * window + 16.0;
+        let phase2 = (self.phase + 0.5).fract();
+        let d2 = phase2 * window + 16.0;
+
+        let w1 = 0.5 * (1.0 - (2.0 * PI * self.phase).cos());
+        let w2 = 0.5 * (1.0 - (2.0 * PI * phase2).cos());
+        let out = self.read_linear(d1) * w1 + self.read_linear(d2) * w2;
+
+        let step = (1.0 - ratio) / window;
+        self.phase = (self.phase + step).rem_euclid(1.0);
+        self.write_pos = (self.write_pos + 1) % self.buf.len();
+        out
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DspParams {
@@ -176,6 +275,12 @@ pub struct DspParams {
     pub rnnoise_enabled: bool,
     #[serde(default = "default_rnnoise_amount")]
     pub rnnoise_amount: f32,
+    #[serde(default)]
+    pub deesser_amount: f32,
+    #[serde(default)]
+    pub pitch_semitones: f32,
+    #[serde(default)]
+    pub reverb_amount: f32,
     #[serde(default = "default_true")]
     pub bus_b_enabled: bool,
     #[serde(default)]
@@ -206,6 +311,9 @@ impl Default for DspParams {
             limiter_enabled: true,
             rnnoise_enabled: false,
             rnnoise_amount: 0.85,
+            deesser_amount: 0.0,
+            pitch_semitones: 0.0,
+            reverb_amount: 0.0,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -234,6 +342,9 @@ pub struct AtomicDspParams {
     pub limiter_enabled: AtomicBool,
     pub rnnoise_enabled: AtomicBool,
     pub rnnoise_amount: AtomicU32,
+    pub deesser_amount: AtomicU32,
+    pub pitch_semitones: AtomicU32,
+    pub reverb_amount: AtomicU32,
     pub bus_b_enabled: AtomicBool,
     pub bus_a_gain_db: AtomicU32,
     pub bus_b_gain_db: AtomicU32,
@@ -261,6 +372,9 @@ impl AtomicDspParams {
             limiter_enabled: AtomicBool::new(p.limiter_enabled),
             rnnoise_enabled: AtomicBool::new(p.rnnoise_enabled),
             rnnoise_amount: AtomicU32::new(p.rnnoise_amount.to_bits()),
+            deesser_amount: AtomicU32::new(p.deesser_amount.to_bits()),
+            pitch_semitones: AtomicU32::new(p.pitch_semitones.to_bits()),
+            reverb_amount: AtomicU32::new(p.reverb_amount.to_bits()),
             bus_b_enabled: AtomicBool::new(p.bus_b_enabled),
             bus_a_gain_db: AtomicU32::new(p.bus_a_gain_db.to_bits()),
             bus_b_gain_db: AtomicU32::new(p.bus_b_gain_db.to_bits()),
@@ -287,6 +401,9 @@ impl AtomicDspParams {
         self.limiter_enabled.store(p.limiter_enabled, Ordering::Relaxed);
         self.rnnoise_enabled.store(p.rnnoise_enabled, Ordering::Relaxed);
         self.rnnoise_amount.store(p.rnnoise_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.deesser_amount.store(p.deesser_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.pitch_semitones.store(p.pitch_semitones.clamp(-6.0, 6.0).to_bits(), Ordering::Relaxed);
+        self.reverb_amount.store(p.reverb_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.bus_b_enabled.store(p.bus_b_enabled, Ordering::Relaxed);
         self.bus_a_gain_db.store(p.bus_a_gain_db.clamp(-24.0, 12.0).to_bits(), Ordering::Relaxed);
         self.bus_b_gain_db.store(p.bus_b_gain_db.clamp(-24.0, 12.0).to_bits(), Ordering::Relaxed);
@@ -313,6 +430,9 @@ impl AtomicDspParams {
             limiter_enabled: self.limiter_enabled.load(Ordering::Relaxed),
             rnnoise_enabled: self.rnnoise_enabled.load(Ordering::Relaxed),
             rnnoise_amount: f32::from_bits(self.rnnoise_amount.load(Ordering::Relaxed)),
+            deesser_amount: f32::from_bits(self.deesser_amount.load(Ordering::Relaxed)),
+            pitch_semitones: f32::from_bits(self.pitch_semitones.load(Ordering::Relaxed)),
+            reverb_amount: f32::from_bits(self.reverb_amount.load(Ordering::Relaxed)),
             bus_b_enabled: self.bus_b_enabled.load(Ordering::Relaxed),
             bus_a_gain_db: f32::from_bits(self.bus_a_gain_db.load(Ordering::Relaxed)),
             bus_b_gain_db: f32::from_bits(self.bus_b_gain_db.load(Ordering::Relaxed)),
@@ -373,6 +493,11 @@ pub struct VoiceProcessor {
     rnnoise_pos: usize,
     rnnoise_read_pos: usize,
     rnnoise_ready: bool,
+    // v0.7.0 Advanced Lab: De-Esser, Pitch Shifter, Room Reverb
+    deesser_bp: Biquad,
+    deesser_env: f32,
+    pitch_shifter: GranularPitchShifter,
+    reverb: CompactReverb,
 }
 
 impl VoiceProcessor {
@@ -405,7 +530,12 @@ impl VoiceProcessor {
             rnnoise_pos: 0,
             rnnoise_read_pos: 0,
             rnnoise_ready: false,
+            deesser_bp: Biquad::identity(),
+            deesser_env: 0.0,
+            pitch_shifter: GranularPitchShifter::new(),
+            reverb: CompactReverb::new(sr),
         };
+        proc.deesser_bp.set_bandpass(sr, 6200.0, 1.5);
         for ch in 0..2 {
             proc.hpf[ch].set_highpass(sr, 80.0, 0.707);
             proc.radio_bp[ch].set_bandpass(sr, 1250.0, 0.95);
@@ -627,6 +757,41 @@ impl VoiceProcessor {
                 r = if params.mono { l } else { self.radio_bp[1].process(r) * 1.45 };
             }
 
+            // De-Esser (tames harsh sibilance around 6.2 kHz)
+            let deess = params.deesser_amount.clamp(0.0, 1.0);
+            if deess > 0.01 {
+                let mid = 0.5 * (l + r);
+                let sib = self.deesser_bp.process(mid).abs();
+                let att = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
+                let rel = 1.0 - (-1.0 / (0.045 * self.sample_rate)).exp();
+                let c = if sib > self.deesser_env { att } else { rel };
+                self.deesser_env += (sib - self.deesser_env) * c;
+                let thresh = 0.06 - deess * 0.04;
+                if self.deesser_env > thresh {
+                    let excess = (self.deesser_env - thresh) / thresh.max(0.01);
+                    let duck = 1.0 / (1.0 + excess * deess * 2.5);
+                    l *= duck;
+                    r *= duck;
+                }
+            }
+
+            // Real-time Pitch Shifter (-6 to +6 semitones)
+            if params.pitch_semitones.abs() > 0.05 {
+                let mono_p = 0.5 * (l + r);
+                let shifted = self.pitch_shifter.process(mono_p, params.pitch_semitones);
+                l = shifted;
+                r = shifted;
+            }
+
+            // Compact Studio Room Reverb (0 to 100%)
+            let rev = params.reverb_amount.clamp(0.0, 1.0);
+            if rev > 0.01 {
+                let wet_sig = self.reverb.process(0.5 * (l + r));
+                let mix = rev * 0.55;
+                l = l * (1.0 - mix * 0.4) + wet_sig * mix;
+                r = r * (1.0 - mix * 0.4) + wet_sig * mix;
+            }
+
             let pre_peak = l.abs().max(r.abs());
             if pre_peak > 0.89 {
                 clipped = true;
@@ -728,6 +893,9 @@ mod tests {
             limiter_enabled: true,
             rnnoise_enabled: false,
             rnnoise_amount: 0.85,
+            deesser_amount: 0.0,
+            pitch_semitones: 0.0,
+            reverb_amount: 0.0,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -806,6 +974,9 @@ mod tests {
             limiter_enabled: false,
             rnnoise_enabled: false,
             rnnoise_amount: 0.85,
+            deesser_amount: 0.0,
+            pitch_semitones: 0.0,
+            reverb_amount: 0.0,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -866,6 +1037,9 @@ mod tests {
             limiter_enabled: false,
             rnnoise_enabled: false,
             rnnoise_amount: 0.85,
+            deesser_amount: 0.0,
+            pitch_semitones: 0.0,
+            reverb_amount: 0.0,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -938,6 +1112,42 @@ mod tests {
             "Expected RNNoise to reduce hiss: in={}, out={}",
             m.input_rms,
             m.output_rms
+        );
+    }
+
+    #[test]
+    fn v070_lab_effects_are_stable_and_audible() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let base = DspParams {
+            muted: false,
+            mono: true,
+            low_cut: false,
+            gate_enabled: false,
+            rnnoise_enabled: false,
+            gain_db: 0.0,
+            deesser_amount: 0.9,
+            pitch_semitones: 3.0,
+            reverb_amount: 0.6,
+            limiter_enabled: true,
+            ..Default::default()
+        };
+        let mut buf = vec![0.0_f32; 4096];
+        for i in 0..2048 {
+            let s = (2.0 * PI * 440.0 * (i as f32) / 48000.0).sin() * 0.25;
+            buf[i * 2] = s;
+            buf[i * 2 + 1] = s;
+        }
+        let m = proc.process_stereo_block(&mut buf, &base);
+        assert!(m.output_rms.is_finite() && m.output_rms > 0.01);
+        assert!(buf.iter().all(|v| v.is_finite()));
+
+        // Verify reverb tail keeps ringing after silence
+        let mut tail = vec![0.0_f32; 4096];
+        let m_tail = proc.process_stereo_block(&mut tail, &base);
+        assert!(
+            m_tail.output_rms > 0.001,
+            "Expected reverb tail to ring after input stops, got {}",
+            m_tail.output_rms
         );
     }
 }

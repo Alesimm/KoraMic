@@ -49,6 +49,11 @@
               />
               <button type="submit" class="save-profile-btn">Crear</button>
             </form>
+            <div class="profile-io-row">
+              <button id="btn-export-profile" type="button" class="profile-io-btn">Exportar JSON</button>
+              <button id="btn-import-profile" type="button" class="profile-io-btn">Importar JSON</button>
+              <input id="input-import-profile" type="file" accept=".json,application/json" hidden />
+            </div>
           </div>
         </div>
 
@@ -110,7 +115,7 @@
               <div class="settings-update-box">
                 <div class="settings-update-head">
                   <span class="settings-row-title">Actualizaciones</span>
-                  <span id="app-version-label" class="version-tag">v0.6.0</span>
+                  <span id="app-version-label" class="version-tag">v0.7.0</span>
                 </div>
                 <span id="update-status-inline" class="settings-row-sub">Comprobación automática cada 30 min</span>
                 <button id="btn-check-updates" type="button" class="check-update-btn">
@@ -490,6 +495,56 @@
                   <div class="r-dial" id="cap-compLab"><span class="r-needle"></span></div>
                 </div>
                 <span id="val-compLab" class="knob-val">40 %</span>
+              </div>
+            </div>
+
+            <div class="eq-knobs-row">
+              <div
+                class="knob-unit sm"
+                data-guide-title="De-Esser (Suavizar 'S')"
+                data-guide-desc="Controla automáticamente las sibilancias fuertes ('S', 'SH') para una voz más suave y profesional."
+              >
+                <span class="knob-label">De-Esser</span>
+                <div class="rotary sm" data-knob="deesser" data-min="0" data-max="1" data-default="0">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-deesser" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-deesser"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-deesser" class="knob-val">0 %</span>
+              </div>
+
+              <div
+                class="knob-unit sm"
+                data-guide-title="Pitch (Tono en semitonos)"
+                data-guide-desc="Vuelve tu voz más grave (-6 st) o más aguda (+6 st) en tiempo real. Doble clic restablece a 0."
+              >
+                <span class="knob-label">Pitch</span>
+                <div class="rotary sm" data-knob="pitch" data-min="-6" data-max="6" data-default="0">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-pitch" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-pitch"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-pitch" class="knob-val">0.0 st</span>
+              </div>
+
+              <div
+                class="knob-unit sm"
+                data-guide-title="Reverb de sala"
+                data-guide-desc="Añade espacio y ambiente natural de estudio a tu voz."
+              >
+                <span class="knob-label">Reverb</span>
+                <div class="rotary sm" data-knob="reverb" data-min="0" data-max="1" data-default="0">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-reverb" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-reverb"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-reverb" class="knob-val">0 %</span>
               </div>
             </div>
 

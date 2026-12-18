@@ -95,6 +95,7 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
+                ..Default::default()
             },
         },
         PresetDef {
@@ -124,6 +125,7 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
+                ..Default::default()
             },
         },
         PresetDef {
@@ -153,6 +155,7 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
+                ..Default::default()
             },
         },
         PresetDef {
@@ -182,6 +185,7 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
+                ..Default::default()
             },
         },
         PresetDef {
@@ -211,6 +215,7 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
+                ..Default::default()
             },
         },
     ]

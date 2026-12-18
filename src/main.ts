@@ -33,6 +33,9 @@ interface DspParams {
   limiterEnabled: boolean;
   rnnoiseEnabled: boolean;
   rnnoiseAmount: number;
+  deesserAmount: number;
+  pitchSemitones: number;
+  reverbAmount: number;
   busBEnabled: boolean;
   busAGainDb: number;
   busBGainDb: number;
@@ -132,6 +135,9 @@ const profilesListEl = el<HTMLDivElement>('profiles-list');
 const btnResetProfiles = el<HTMLButtonElement>('btn-reset-profiles');
 const formNewProfile = el<HTMLFormElement>('form-new-profile');
 const inputProfileName = el<HTMLInputElement>('input-profile-name');
+const btnExportProfile = el<HTMLButtonElement>('btn-export-profile');
+const btnImportProfile = el<HTMLButtonElement>('btn-import-profile');
+const inputImportProfile = el<HTMLInputElement>('input-import-profile');
 
 const btnGuide = el<HTMLButtonElement>('btn-guide');
 const btnSettings = el<HTMLButtonElement>('btn-settings');
@@ -420,6 +426,9 @@ function renderAllControls() {
   setKnobVisual('gateRelease', d.gateReleaseMs ?? 260, 40, 1200, `${Math.round(d.gateReleaseMs ?? 260)} ms`);
   setKnobVisual('drive', d.driveAmount, 0, 1, `${Math.round(d.driveAmount * 100)} %`);
   setKnobVisual('bassBody', d.bassBody, 0, 1, `${Math.round(d.bassBody * 100)} %`);
+  setKnobVisual('deesser', d.deesserAmount ?? 0, 0, 1, `${Math.round((d.deesserAmount ?? 0) * 100)} %`);
+  setKnobVisual('pitch', d.pitchSemitones ?? 0, -6, 6, `${fmtSigned(d.pitchSemitones ?? 0)} st`, true);
+  setKnobVisual('reverb', d.reverbAmount ?? 0, 0, 1, `${Math.round((d.reverbAmount ?? 0) * 100)} %`);
 
   renderProfilesDropdown();
 }
@@ -505,6 +514,9 @@ function wireRotaryKnobs() {
     gateRelease: () => currentSettings.dsp.gateReleaseMs ?? 260,
     drive: () => currentSettings.dsp.driveAmount,
     bassBody: () => currentSettings.dsp.bassBody,
+    deesser: () => currentSettings.dsp.deesserAmount ?? 0,
+    pitch: () => currentSettings.dsp.pitchSemitones ?? 0,
+    reverb: () => currentSettings.dsp.reverbAmount ?? 0,
   };
 
   const setters: Record<string, (v: number) => void> = {
@@ -517,6 +529,9 @@ function wireRotaryKnobs() {
     gateRelease: (v) => { currentSettings.dsp.gateReleaseMs = v; },
     drive: (v) => { currentSettings.dsp.driveAmount = v; },
     bassBody: (v) => { currentSettings.dsp.bassBody = v; },
+    deesser: (v) => { currentSettings.dsp.deesserAmount = v; },
+    pitch: (v) => { currentSettings.dsp.pitchSemitones = v; },
+    reverb: (v) => { currentSettings.dsp.reverbAmount = v; },
   };
 
   document.querySelectorAll<HTMLElement>('.rotary').forEach((wrap) => {
@@ -716,6 +731,42 @@ function wireEvents() {
     currentSettings.profiles = res.profiles;
     currentSettings.activePreset = res.activePreset;
     renderProfilesDropdown();
+  });
+
+  btnExportProfile.addEventListener('click', async () => {
+    const json = await invoke<string>('export_profile_json');
+    const safeName = (activeProfileName.textContent ?? 'perfil')
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/gi, '-');
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `koramic-${safeName}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  btnImportProfile.addEventListener('click', () => {
+    inputImportProfile.value = '';
+    inputImportProfile.click();
+  });
+
+  inputImportProfile.addEventListener('change', async () => {
+    const file = inputImportProfile.files?.[0];
+    if (!file) return;
+    try {
+      const rawJson = await file.text();
+      const res = await invoke<ProfilesUpdatePayload>('import_profile_json', { rawJson });
+      currentSettings.profiles = res.profiles;
+      currentSettings.activePreset = res.activePreset;
+      const updated = await invoke<DspParams>('apply_preset', { presetId: res.activePreset });
+      currentSettings.dsp = updated;
+      renderAllControls();
+      closeProfilesPanel();
+    } catch (err) {
+      showUpdateToast('Error al importar perfil', String(err), false, 3600);
+    }
   });
 
   // Guide Mode

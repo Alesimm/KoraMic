@@ -259,6 +259,61 @@ fn reset_default_profiles(
 }
 
 #[tauri::command]
+fn export_profile_json(state: tauri::State<'_, AppState>) -> Result<String, String> {
+    let s = state.settings.lock();
+    let name = s
+        .profiles
+        .iter()
+        .find(|p| p.id == s.active_preset)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| "Kora Profile".to_string());
+    let export_obj = PresetDef {
+        id: s.active_preset.clone(),
+        name,
+        subtitle: "Perfil exportado desde Kora Mic".to_string(),
+        dsp: s.dsp.clone(),
+    };
+    serde_json::to_string_pretty(&export_obj)
+        .map_err(|e| format!("Error exportando perfil: {e}"))
+}
+
+#[tauri::command]
+fn import_profile_json(
+    state: tauri::State<'_, AppState>,
+    raw_json: String,
+) -> Result<ProfilesUpdatePayload, String> {
+    let mut parsed: PresetDef = serde_json::from_str(&raw_json)
+        .map_err(|e| format!("Archivo JSON de perfil inválido: {e}"))?;
+    let clean_name = parsed.name.trim();
+    if clean_name.is_empty() {
+        return Err("El perfil importado no tiene nombre".to_string());
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    parsed.id = format!("import-{ts}");
+    parsed.name = clean_name.chars().take(28).collect();
+    if parsed.subtitle.trim().is_empty() {
+        parsed.subtitle = "Perfil importado desde JSON".to_string();
+    }
+
+    let mut s = state.settings.lock();
+    state.engine.params.update(&parsed.dsp);
+    let safe_dsp = state.engine.params.snapshot();
+    parsed.dsp = safe_dsp.clone();
+    s.dsp = safe_dsp;
+    s.active_preset = parsed.id.clone();
+    s.profiles.push(parsed);
+    save_settings(&s)?;
+
+    Ok(ProfilesUpdatePayload {
+        profiles: s.profiles.clone(),
+        active_preset: s.active_preset.clone(),
+    })
+}
+
+#[tauri::command]
 fn reset_clip(state: tauri::State<'_, AppState>) {
     state.engine.meters.reset_clip();
 }
@@ -378,6 +433,8 @@ pub fn run() {
             create_profile,
             delete_profile,
             reset_default_profiles,
+            export_profile_json,
+            import_profile_json,
             reset_clip,
             minimize_to_tray,
             handle_close_action,
