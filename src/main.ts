@@ -74,6 +74,15 @@ interface ProfilesUpdatePayload {
   activePreset: string;
 }
 
+interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  notes: string;
+}
+
 interface MeterSnapshot {
   inputDb: number;
   outputDb: number;
@@ -133,6 +142,18 @@ const btnRefreshDev = el<HTMLButtonElement>('btn-refresh-dev');
 const btnSoundPanel = el<HTMLButtonElement>('btn-sound-panel');
 const btnQuitApp = el<HTMLButtonElement>('btn-quit-app');
 
+// Updater elements
+const appVersionLabel = el<HTMLSpanElement>('app-version-label');
+const updateStatusInline = el<HTMLSpanElement>('update-status-inline');
+const btnCheckUpdates = el<HTMLButtonElement>('btn-check-updates');
+const updateSpinner = el<HTMLSpanElement>('update-spinner');
+const checkUpdateLabel = el<HTMLSpanElement>('check-update-label');
+const updateToast = el<HTMLElement>('update-toast');
+const updateToastTitle = el<HTMLElement>('update-toast-title');
+const updateToastSub = el<HTMLSpanElement>('update-toast-sub');
+const btnInstallUpdate = el<HTMLButtonElement>('btn-install-update');
+const btnDismissUpdate = el<HTMLButtonElement>('btn-dismiss-update');
+
 const guideBar = el<HTMLElement>('guide-bar');
 const guideTitle = el<HTMLElement>('guide-title');
 const guideDesc = el<HTMLSpanElement>('guide-desc');
@@ -174,6 +195,8 @@ const VU_SEGMENTS = 24;
 const vuSegEls: HTMLDivElement[] = [];
 
 let currentSettings: AppSettings;
+let pendingUpdate: UpdateCheckResult | null = null;
+let toastHideTimer: number | null = null;
 
 const ZONE_LABELS: Record<MeterSnapshot['zone'], string> = {
   silent: 'Silencio',
@@ -587,6 +610,76 @@ function wireGuideMode() {
   });
 }
 
+function hideUpdateToast() {
+  if (updateToast.hidden) return;
+  updateToast.classList.add('closing');
+  window.setTimeout(() => {
+    updateToast.hidden = true;
+    updateToast.classList.remove('closing');
+  }, 200);
+}
+
+function showUpdateToast(title: string, sub: string, hasUpdate: boolean, autoHideMs?: number) {
+  if (toastHideTimer) {
+    window.clearTimeout(toastHideTimer);
+    toastHideTimer = null;
+  }
+  updateToastTitle.textContent = title;
+  updateToastSub.textContent = sub;
+  updateToast.classList.toggle('has-update', hasUpdate);
+  updateToast.classList.remove('closing');
+  btnInstallUpdate.hidden = !hasUpdate;
+  updateToast.hidden = false;
+
+  if (autoHideMs) {
+    toastHideTimer = window.setTimeout(() => hideUpdateToast(), autoHideMs);
+  }
+}
+
+async function runUpdateCheck(manual: boolean) {
+  if (btnCheckUpdates.disabled) return;
+  btnCheckUpdates.disabled = true;
+  updateSpinner.hidden = false;
+  checkUpdateLabel.textContent = 'Buscando...';
+  if (manual) {
+    updateStatusInline.textContent = 'Consultando repositorio...';
+  }
+
+  try {
+    const res = await invoke<UpdateCheckResult>('check_for_updates');
+    if (res.updateAvailable) {
+      pendingUpdate = res;
+      updateStatusInline.textContent = `Nueva versión v${res.latestVersion} disponible`;
+      showUpdateToast(
+        `Nueva versión v${res.latestVersion}`,
+        'Hay mejoras listas para Kora Mic',
+        true
+      );
+    } else {
+      pendingUpdate = null;
+      updateStatusInline.textContent = `Al día · v${res.currentVersion}`;
+      if (manual) {
+        closeSettingsPanel();
+        showUpdateToast(
+          'Kora Mic está al día',
+          `Tienes la última versión (v${res.currentVersion})`,
+          false,
+          3600
+        );
+      }
+    }
+  } catch (err) {
+    updateStatusInline.textContent = 'No se pudo comprobar ahora';
+    if (manual) {
+      showUpdateToast('Sin conexión', String(err), false, 3600);
+    }
+  } finally {
+    btnCheckUpdates.disabled = false;
+    updateSpinner.hidden = true;
+    checkUpdateLabel.textContent = 'Buscar actualizaciones';
+  }
+}
+
 function wireEvents() {
   el('btn-win-min').addEventListener('click', () => void invoke('window_minimize'));
   el('btn-tray').addEventListener('click', () => void invoke('minimize_to_tray'));
@@ -661,6 +754,26 @@ function wireEvents() {
   });
   btnQuitApp.addEventListener('click', () => void invoke('quit_app'));
 
+  // Updater controls
+  btnCheckUpdates.addEventListener('click', () => void runUpdateCheck(true));
+  btnDismissUpdate.addEventListener('click', () => hideUpdateToast());
+  btnInstallUpdate.addEventListener('click', async () => {
+    if (!pendingUpdate) return;
+    btnInstallUpdate.disabled = true;
+    btnInstallUpdate.textContent = 'Actualizando...';
+    updateToastSub.textContent = 'Descargando e instalando nueva versión...';
+    try {
+      await invoke('install_update', {
+        downloadUrl: pendingUpdate.downloadUrl,
+        releaseUrl: pendingUpdate.releaseUrl,
+      });
+    } catch (err) {
+      btnInstallUpdate.disabled = false;
+      btnInstallUpdate.textContent = 'Actualizar';
+      updateToastSub.textContent = `Error: ${String(err)}`;
+    }
+  });
+
   // Tabs
   document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((tab) => {
     tab.addEventListener('click', () => {
@@ -733,12 +846,17 @@ async function bootstrap() {
   buildVuLeds();
   const initial = await invoke<InitialStatePayload>('get_initial_state');
   currentSettings = initial.settings;
+  appVersionLabel.textContent = `v${initial.appVersion}`;
 
   applyThemeAndPrefs();
   populateDeviceSelects(initial.devices);
   renderAllControls();
   wireEvents();
   requestAnimationFrame(positionTabIndicator);
+
+  // Silent automatic background update check (4s after launch + every 30 min)
+  window.setTimeout(() => void runUpdateCheck(false), 4000);
+  window.setInterval(() => void runUpdateCheck(false), 30 * 60 * 1000);
 
   await listen<DevicesReadyPayload>('devices-ready', (event) => {
     currentSettings = event.payload.settings;

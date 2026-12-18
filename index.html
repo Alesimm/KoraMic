@@ -107,6 +107,20 @@
 
               <div class="settings-divider"></div>
 
+              <div class="settings-update-box">
+                <div class="settings-update-head">
+                  <span class="settings-row-title">Actualizaciones</span>
+                  <span id="app-version-label" class="version-tag">v0.5.0</span>
+                </div>
+                <span id="update-status-inline" class="settings-row-sub">Comprobación automática cada 30 min</span>
+                <button id="btn-check-updates" type="button" class="check-update-btn">
+                  <span class="update-spinner" id="update-spinner" hidden></span>
+                  <span id="check-update-label">Buscar actualizaciones</span>
+                </button>
+              </div>
+
+              <div class="settings-divider"></div>
+
               <div class="settings-actions">
                 <button id="btn-refresh-dev" type="button" class="settings-action-btn">Actualizar dispositivos de audio</button>
                 <button id="btn-sound-panel" type="button" class="settings-action-btn">Abrir panel de sonido de Windows</button>
@@ -579,6 +593,17 @@
           </div>
         </section>
       </main>
+
+      <!-- Subtle Animated Update Toast -->
+      <aside id="update-toast" class="update-toast" role="status" aria-live="polite" hidden>
+        <span class="update-pulse-dot" id="update-pulse-dot"></span>
+        <div class="update-toast-copy">
+          <strong id="update-toast-title">Nueva versión disponible</strong>
+          <span id="update-toast-sub">Lista para instalar</span>
+        </div>
+        <button id="btn-install-update" type="button" class="update-apply-btn" hidden>Actualizar</button>
+        <button id="btn-dismiss-update" type="button" class="update-dismiss-btn" title="Ocultar">×</button>
+      </aside>
 
       <!-- Floating Interactive Guide Helper Bar (shown only when Guide Mode is ON) -->
       <aside id="guide-bar" class="guide-bar" aria-live="polite" hidden>

@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod settings;
+pub mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -301,6 +302,36 @@ fn quit_app(app: AppHandle, state: tauri::State<'_, AppState>) {
 }
 
 #[tauri::command]
+async fn check_for_updates() -> Result<updater::UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    tauri::async_runtime::spawn_blocking(move || updater::check_github_release(&current))
+        .await
+        .map_err(|e| format!("Error interno al comprobar actualizaciones: {e}"))?
+}
+
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    download_url: Option<String>,
+    release_url: String,
+) -> Result<(), String> {
+    if let Some(url) = download_url {
+        if !url.is_empty() {
+            let dl_res = tauri::async_runtime::spawn_blocking(move || updater::spawn_self_update(&url))
+                .await
+                .map_err(|e| format!("Error iniciando actualización: {e}"))?;
+            dl_res?;
+            let state = app.state::<AppState>();
+            state.is_quitting.store(true, Ordering::SeqCst);
+            state.engine.stop();
+            app.exit(0);
+            return Ok(());
+        }
+    }
+    updater::open_url(&release_url)
+}
+
+#[tauri::command]
 fn open_windows_sound_panel() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -353,6 +384,8 @@ pub fn run() {
             window_minimize,
             quit_app,
             open_windows_sound_panel,
+            check_for_updates,
+            install_update,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

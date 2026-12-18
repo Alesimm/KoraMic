@@ -582,6 +582,215 @@ body {
   color: var(--danger);
 }
 
+/* Update section inside Settings dropdown */
+.settings-update-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-update-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.version-tag {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.check-update-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 100ms ease;
+}
+
+.check-update-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.check-update-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.check-update-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.update-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: spin 700ms linear infinite;
+}
+
+.update-spinner[hidden] {
+  display: none;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Subtle Animated Floating Update Toast */
+.update-toast {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  z-index: 45;
+  max-width: 390px;
+  animation: toastEnter 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.update-toast[hidden] {
+  display: none;
+}
+
+.update-toast.has-update {
+  border-color: color-mix(in oklab, var(--accent) 65%, var(--border));
+}
+
+.update-toast.closing {
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+}
+
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.update-pulse-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  box-shadow: 0 0 0 0 var(--accent-halo);
+  animation: gentlePulse 2s ease-out infinite;
+}
+
+@keyframes gentlePulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent-halo);
+  }
+  70% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.update-toast-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.update-toast-copy strong {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.update-toast-copy span {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.update-apply-btn {
+  background: var(--accent);
+  color: var(--accent-text);
+  border: none;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 150ms ease, transform 100ms ease;
+}
+
+.update-apply-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.update-apply-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.update-apply-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.update-apply-btn[hidden] {
+  display: none;
+}
+
+.update-dismiss-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 1rem;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.update-dismiss-btn:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+
 /* MAIN 3-COLUMN WORKSPACE */
 .workspace {
   flex: 1;
