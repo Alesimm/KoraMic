@@ -371,13 +371,14 @@ impl VoiceProcessor {
 
     fn update_filters(&mut self, p: &DspParams) {
         if (p.tone_x - self.last_tone_x).abs() > 0.001 || (p.tone_y - self.last_tone_y).abs() > 0.001 {
-            let low_db = (-p.tone_x * 4.5) + (p.tone_y * 1.5);
-            let pres_db = p.tone_y * 5.0;
-            let high_db = (p.tone_x * 5.5) + (p.tone_y * 1.5);
+            // Expressive vocal-band sculpting so every movement on the 2D Tone Pad is clearly audible
+            let low_db = (-p.tone_x * 11.0) + (p.tone_y * 2.0);
+            let pres_db = p.tone_y * 10.5;
+            let high_db = (p.tone_x * 11.5) + (p.tone_y * 3.0);
             for ch in 0..2 {
-                self.low_shelf[ch].set_low_shelf(self.sample_rate, 145.0, low_db);
-                self.presence[ch].set_peaking(self.sample_rate, 2400.0, 1.1, pres_db);
-                self.high_shelf[ch].set_high_shelf(self.sample_rate, 7500.0, high_db);
+                self.low_shelf[ch].set_low_shelf(self.sample_rate, 190.0, low_db);
+                self.presence[ch].set_peaking(self.sample_rate, 2600.0, 0.85, pres_db);
+                self.high_shelf[ch].set_high_shelf(self.sample_rate, 5200.0, high_db);
             }
             self.last_tone_x = p.tone_x;
             self.last_tone_y = p.tone_y;

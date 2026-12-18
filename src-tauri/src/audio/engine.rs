@@ -257,9 +257,15 @@ impl AudioEngine {
         let (mut main_prod, main_out_stream) = if let Some(dev) = main_dev {
             let rb = HeapRb::<f32>::new(rb_cap.max(4096));
             let (prod, cons) = rb.split();
-            let stream = build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), true)?;
-            stream.play().map_err(|e| format!("No se pudo iniciar salida principal: {e}"))?;
-            (Some(prod), Some(stream))
+            match build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), true)
+                .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
+            {
+                Ok(stream) => (Some(prod), Some(stream)),
+                Err(e) => {
+                    eprintln!("KoraMic main output warning: {e}");
+                    (None, None)
+                }
+            }
         } else {
             (None, None)
         };
@@ -267,9 +273,15 @@ impl AudioEngine {
         let (mut mon_prod, mon_out_stream) = if let Some(dev) = mon_dev {
             let rb = HeapRb::<f32>::new(rb_cap.max(4096));
             let (prod, cons) = rb.split();
-            let stream = build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), false)?;
-            stream.play().map_err(|e| format!("No se pudo iniciar monitoreo: {e}"))?;
-            (Some(prod), Some(stream))
+            match build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), false)
+                .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
+            {
+                Ok(stream) => (Some(prod), Some(stream)),
+                Err(e) => {
+                    eprintln!("KoraMic monitor output warning: {e}");
+                    (None, None)
+                }
+            }
         } else {
             (None, None)
         };
@@ -351,7 +363,11 @@ impl AudioEngine {
             .play()
             .map_err(|e| format!("No se pudo iniciar captura del micrófono: {e}"))?;
 
-        let status = format!("En vivo · {in_dev_name} ({in_sr} Hz)");
+        let status = if mon_out_stream.is_some() {
+            "En vivo · Escuchándote".to_string()
+        } else {
+            "En vivo".to_string()
+        };
         *self.status_message.lock() = status.clone();
         self.meters.active.store(true, Ordering::Relaxed);
 

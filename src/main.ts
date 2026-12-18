@@ -42,6 +42,9 @@ interface AppSettings {
   monitorEnabled: boolean;
   activePreset: string;
   iconOption: string;
+  theme: 'light' | 'dark';
+  guideMode: boolean;
+  closeToTray: boolean;
   dsp: DspParams;
 }
 
@@ -67,6 +70,12 @@ interface InitialStatePayload {
   appVersion: string;
 }
 
+interface DevicesReadyPayload {
+  devices: DeviceList;
+  settings: AppSettings;
+  statusMessage: string;
+}
+
 interface MeterSnapshot {
   inputDb: number;
   outputDb: number;
@@ -80,7 +89,7 @@ interface MeterSnapshot {
   statusMessage: string;
 }
 
-// Disable browser/Edge shortcuts and context menu so it feels 100% native
+// Keep native desktop app behavior (no browser menus or shortcuts)
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
   if (
@@ -89,6 +98,9 @@ window.addEventListener('keydown', (e) => {
     (e.ctrlKey && ['r', 'R', 'p', 'P', 'f', 'F', 'u', 'U', 'g', 'G'].includes(e.key))
   ) {
     e.preventDefault();
+  }
+  if (e.key === 'Escape') {
+    closeSettingsPanel();
   }
 });
 window.addEventListener(
@@ -102,16 +114,28 @@ window.addEventListener(
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const brandIcon = el<HTMLImageElement>('brand-icon');
-const engineSpec = el<HTMLSpanElement>('engine-spec');
-const masterSubline = el<HTMLSpanElement>('master-subline');
 const presetsContainer = el<HTMLDivElement>('presets-container');
 const iconPicker = el<HTMLDivElement>('icon-picker');
+const tabIndicator = el<HTMLSpanElement>('tab-indicator');
+
+const btnGuide = el<HTMLButtonElement>('btn-guide');
+const btnSettings = el<HTMLButtonElement>('btn-settings');
+const settingsDropdown = el<HTMLDivElement>('settings-dropdown');
+const btnThemeLight = el<HTMLButtonElement>('btn-theme-light');
+const btnThemeDark = el<HTMLButtonElement>('btn-theme-dark');
+const swGuide = el<HTMLButtonElement>('sw-guide');
+const swCloseTray = el<HTMLButtonElement>('sw-close-tray');
+const btnRefreshDev = el<HTMLButtonElement>('btn-refresh-dev');
+const btnSoundPanel = el<HTMLButtonElement>('btn-sound-panel');
+const btnQuitApp = el<HTMLButtonElement>('btn-quit-app');
+
+const guideBar = el<HTMLElement>('guide-bar');
+const guideTitle = el<HTMLElement>('guide-title');
+const guideDesc = el<HTMLSpanElement>('guide-desc');
 
 const selInput = el<HTMLSelectElement>('sel-input');
 const selMainOut = el<HTMLSelectElement>('sel-main-out');
 const selMonOut = el<HTMLSelectElement>('sel-mon-out');
-const btnRefreshDev = el<HTMLButtonElement>('btn-refresh-dev');
-const btnSoundPanel = el<HTMLButtonElement>('btn-sound-panel');
 
 const btnBusA = el<HTMLButtonElement>('btn-bus-a');
 const btnBusB = el<HTMLButtonElement>('btn-bus-b');
@@ -127,12 +151,14 @@ const toneKnob = el<HTMLDivElement>('tone-knob');
 const toneReadout = el<HTMLSpanElement>('tone-readout');
 
 const vuStrip = el<HTMLDivElement>('vu-strip');
+const engineLiveLabel = el<HTMLSpanElement>('engine-live-label');
 const zoneBadge = el<HTMLSpanElement>('zone-badge');
 const dbReadout = el<HTMLSpanElement>('db-readout');
 const btnResetClip = el<HTMLButtonElement>('btn-reset-clip');
 const lcdInFill = el<HTMLDivElement>('lcd-in-fill');
 const lcdOutFill = el<HTMLDivElement>('lcd-out-fill');
 const lcdPeakMark = el<HTMLDivElement>('lcd-peak-mark');
+const gateDot = el<HTMLSpanElement>('gate-dot');
 const gateStatusText = el<HTMLSpanElement>('gate-status-text');
 const grStatusText = el<HTMLSpanElement>('gr-status-text');
 
@@ -148,12 +174,22 @@ let presetsList: PresetDef[] = [];
 let iconsList: IconOptionInfo[] = [];
 
 const ZONE_LABELS: Record<MeterSnapshot['zone'], string> = {
-  silent: 'SILENCIO',
-  low: 'BAJO',
-  optimal: 'ÓPTIMO',
-  hot: 'FUERTE',
-  clip: '¡CLIP!',
+  silent: 'Silencio',
+  low: 'Nivel bajo',
+  optimal: 'Nivel óptimo',
+  hot: 'Nivel fuerte',
+  clip: 'Saturando',
 };
+
+function fmtSigned(v: number, digits = 1): string {
+  if (Math.abs(v) < 0.05) return (0).toFixed(digits);
+  return v < 0 ? `−${Math.abs(v).toFixed(digits)}` : `+${v.toFixed(digits)}`;
+}
+
+function fmtNum(v: number, digits = 1): string {
+  if (Math.abs(v) < 0.05) return (0).toFixed(digits);
+  return v < 0 ? `−${Math.abs(v).toFixed(digits)}` : v.toFixed(digits);
+}
 
 function buildVuLeds() {
   vuStrip.innerHTML = '';
@@ -177,22 +213,76 @@ function updateVuLeds(db: number) {
     const seg = vuSegEls[i];
     if (i < litCount) {
       if (i >= VU_SEGMENTS - 3) seg.className = 'vu-seg lit-red';
-      else if (i >= VU_SEGMENTS - 7) seg.className = 'vu-seg lit-amber';
-      else seg.className = 'vu-seg lit-green';
+      else if (i >= VU_SEGMENTS - 6) seg.className = 'vu-seg lit-amber';
+      else seg.className = 'vu-seg lit-accent';
     } else {
       seg.className = 'vu-seg';
     }
   }
 }
 
-// Rotary knob rendering (270 deg sweep, arc length 150.8 out of 201.1)
-function setKnobVisual(id: string, value: number, min: number, max: number, labelText: string) {
+function applyThemeAndPrefs() {
+  const theme = currentSettings.theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', theme);
+  btnThemeLight.classList.toggle('active', theme === 'light');
+  btnThemeDark.classList.toggle('active', theme === 'dark');
+
+  const guide = currentSettings.guideMode;
+  document.body.classList.toggle('guide-active', guide);
+  btnGuide.setAttribute('aria-pressed', String(guide));
+  swGuide.setAttribute('aria-checked', String(guide));
+  guideBar.hidden = !guide;
+
+  swCloseTray.setAttribute('aria-checked', String(currentSettings.closeToTray));
+}
+
+function savePrefs() {
+  applyThemeAndPrefs();
+  void invoke('update_preferences', {
+    theme: currentSettings.theme,
+    guideMode: currentSettings.guideMode,
+    closeToTray: currentSettings.closeToTray,
+  });
+}
+
+function closeSettingsPanel() {
+  settingsDropdown.hidden = true;
+  btnSettings.setAttribute('aria-expanded', 'false');
+}
+
+function positionTabIndicator() {
+  const activeTab = document.querySelector<HTMLButtonElement>('.tab-btn.active');
+  if (!activeTab) return;
+  tabIndicator.style.left = `${activeTab.offsetLeft}px`;
+  tabIndicator.style.width = `${activeTab.offsetWidth}px`;
+}
+
+// Rotary knob rendering (270 deg sweep, circumference 207.4, active span 155.5)
+function setKnobVisual(
+  id: string,
+  value: number,
+  min: number,
+  max: number,
+  labelText: string,
+  bipolar = false
+) {
   const norm = Math.max(0, Math.min(1, (value - min) / (max - min)));
   const arc = document.getElementById(`arc-${id}`);
   const cap = document.getElementById(`cap-${id}`);
   const valEl = document.getElementById(`val-${id}`);
   if (arc) {
-    arc.setAttribute('stroke-dasharray', `${(norm * 150.8).toFixed(1)} 201.1`);
+    if (bipolar) {
+      // Subtle top center indicator + sweep proportional to excursion from 0
+      const center = 0.5;
+      const dist = Math.abs(norm - center);
+      const arcLen = Math.max(3.5, dist * 155.5);
+      const offset = norm >= center ? -(center * 155.5) : -(norm * 155.5);
+      arc.setAttribute('stroke-dasharray', `${arcLen.toFixed(1)} 207.4`);
+      arc.setAttribute('stroke-dashoffset', `${offset.toFixed(1)}`);
+    } else {
+      arc.setAttribute('stroke-dashoffset', '0');
+      arc.setAttribute('stroke-dasharray', `${(norm * 155.5).toFixed(1)} 207.4`);
+    }
   }
   if (cap) {
     const angle = -135 + norm * 270;
@@ -212,23 +302,15 @@ function setFaderVisual(
 ) {
   const norm = Math.max(0, Math.min(1, (value - min) / (max - min)));
   const pct = norm * 100;
-  const fill = el<HTMLDivElement>(`fill-${id}`);
-  const thumb = el<HTMLDivElement>(`thumb-${id}`);
-  fill.style.height = `${pct}%`;
-  thumb.style.bottom = `${pct}%`;
-  const sign = value > 0.05 ? '+' : '';
-  readoutEl.innerHTML = `${sign}${value.toFixed(1)}<span>dB</span>`;
-  if (id === 'gain') {
-    const hot = value > 0.5;
-    fill.classList.toggle('hot', hot);
-    readoutEl.classList.toggle('hot', hot);
-  }
+  el<HTMLDivElement>(`fill-${id}`).style.height = `${pct}%`;
+  el<HTMLDivElement>(`thumb-${id}`).style.bottom = `${pct}%`;
+  readoutEl.innerHTML = `${fmtNum(value, 1)}<span>dB</span>`;
 }
 
 function updateToneVisual(x: number, y: number) {
   toneKnob.style.left = `${((x + 1) / 2) * 100}%`;
   toneKnob.style.top = `${((1 - y) / 2) * 100}%`;
-  toneReadout.textContent = `${x >= 0 ? '+' : ''}${x.toFixed(2)} / ${y >= 0 ? '+' : ''}${y.toFixed(2)}`;
+  toneReadout.textContent = `${fmtNum(x, 2)} / ${fmtNum(y, 2)}`;
 }
 
 function renderAllControls() {
@@ -238,9 +320,11 @@ function renderAllControls() {
   btnMono.setAttribute('aria-pressed', String(d.mono));
   btnLowcut.setAttribute('aria-pressed', String(d.lowCut));
   btnMute.setAttribute('aria-pressed', String(d.muted));
-  btnGateToggle.setAttribute('aria-pressed', String(d.gateEnabled));
-  btnLimiterToggle.setAttribute('aria-pressed', String(d.limiterEnabled));
-  btnRadioToggle.setAttribute('aria-pressed', String(d.radioMode));
+  btnMute.textContent = d.muted ? 'Silenciado' : 'Silenciar';
+
+  btnGateToggle.setAttribute('aria-checked', String(d.gateEnabled));
+  btnLimiterToggle.setAttribute('aria-checked', String(d.limiterEnabled));
+  btnRadioToggle.setAttribute('aria-checked', String(d.radioMode));
 
   updateToneVisual(d.toneX, d.toneY);
 
@@ -248,15 +332,15 @@ function renderAllControls() {
   setFaderVisual('bus-a', d.busAGainDb, -24, 12, outBusA);
   setFaderVisual('bus-b', d.busBGainDb, -24, 12, outBusB);
 
-  const compPct = `${Math.round(d.compAmount * 100)}%`;
-  setKnobVisual('comp', d.compAmount, 0, 1, compPct);
-  setKnobVisual('compLab', d.compAmount, 0, 1, compPct);
-  setKnobVisual('eqBass', d.eqBassDb, -12, 12, `${d.eqBassDb >= 0 ? '+' : ''}${d.eqBassDb.toFixed(1)} dB`);
-  setKnobVisual('eqMid', d.eqMidDb, -12, 12, `${d.eqMidDb >= 0 ? '+' : ''}${d.eqMidDb.toFixed(1)} dB`);
-  setKnobVisual('eqHigh', d.eqHighDb, -12, 12, `${d.eqHighDb >= 0 ? '+' : ''}${d.eqHighDb.toFixed(1)} dB`);
-  setKnobVisual('gateThresh', d.gateThresholdDb, -70, -18, `${Math.round(d.gateThresholdDb)} dB`);
-  setKnobVisual('drive', d.driveAmount, 0, 1, `${Math.round(d.driveAmount * 100)}%`);
-  setKnobVisual('bassBody', d.bassBody, 0, 1, `${Math.round(d.bassBody * 100)}%`);
+  const compTxt = `${Math.round(d.compAmount * 100)} %`;
+  setKnobVisual('comp', d.compAmount, 0, 1, compTxt);
+  setKnobVisual('compLab', d.compAmount, 0, 1, compTxt);
+  setKnobVisual('eqBass', d.eqBassDb, -12, 12, `${fmtSigned(d.eqBassDb)} dB`, true);
+  setKnobVisual('eqMid', d.eqMidDb, -12, 12, `${fmtSigned(d.eqMidDb)} dB`, true);
+  setKnobVisual('eqHigh', d.eqHighDb, -12, 12, `${fmtSigned(d.eqHighDb)} dB`, true);
+  setKnobVisual('gateThresh', d.gateThresholdDb, -70, -18, `${fmtNum(d.gateThresholdDb, 0)} dB`);
+  setKnobVisual('drive', d.driveAmount, 0, 1, `${Math.round(d.driveAmount * 100)} %`);
+  setKnobVisual('bassBody', d.bassBody, 0, 1, `${Math.round(d.bassBody * 100)} %`);
 
   renderPresets();
   renderIconPicker();
@@ -269,7 +353,8 @@ function renderPresets() {
     btn.type = 'button';
     btn.className = `preset-btn ${currentSettings.activePreset === p.id ? 'active' : ''}`;
     btn.textContent = p.name;
-    btn.title = p.subtitle;
+    btn.dataset.guideTitle = `Perfil: ${p.name}`;
+    btn.dataset.guideDesc = p.subtitle;
     btn.addEventListener('click', async () => {
       const updated = await invoke<DspParams>('apply_preset', { presetId: p.id });
       currentSettings.dsp = updated;
@@ -286,12 +371,12 @@ function renderIconPicker() {
   for (const opt of iconsList) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `k-icon-row ${currentSettings.iconOption === opt.id ? 'active' : ''}`;
+    btn.className = `icon-option-card ${currentSettings.iconOption === opt.id ? 'active' : ''}`;
     btn.innerHTML = `
       <img src="/icons/${opt.id}.png" alt="${opt.name}" />
       <span>
-        <span class="k-icon-name">${opt.name}</span>
-        <span class="k-icon-sub">${opt.subtitle}</span>
+        <span class="icon-opt-name">${opt.name}</span>
+        <span class="icon-opt-sub">${opt.subtitle}</span>
       </span>
     `;
     btn.addEventListener('click', async () => {
@@ -307,7 +392,7 @@ function populateDeviceSelects(devices: DeviceList) {
   selInput.innerHTML = '';
   const defIn = document.createElement('option');
   defIn.value = 'default';
-  defIn.textContent = 'Predeterminado Windows';
+  defIn.textContent = 'Micrófono predeterminado';
   selInput.appendChild(defIn);
   for (const d of devices.inputs) {
     const opt = document.createElement('option');
@@ -322,17 +407,17 @@ function populateDeviceSelects(devices: DeviceList) {
     if (allowNone) {
       const n = document.createElement('option');
       n.value = 'none';
-      n.textContent = 'KoraBus (Sin cable virtual asignado)';
+      n.textContent = 'Sin salida virtual asignada';
       sel.appendChild(n);
     }
     const def = document.createElement('option');
     def.value = 'default';
-    def.textContent = 'Predeterminado Windows';
+    def.textContent = 'Salida predeterminada';
     sel.appendChild(def);
     for (const d of devices.outputs) {
       const opt = document.createElement('option');
       opt.value = d.name;
-      opt.textContent = d.isVirtual ? `${d.name} [Virtual]` : d.name;
+      opt.textContent = d.isVirtual ? `${d.name} (Virtual)` : d.name;
       sel.appendChild(opt);
     }
     sel.value = current;
@@ -342,21 +427,19 @@ function populateDeviceSelects(devices: DeviceList) {
   fillOut(selMonOut, false, currentSettings.monitorOutputDevice);
 }
 
-let pushTimer: number | null = null;
-function pushDsp(presetId?: string) {
-  if (presetId !== undefined) {
-    currentSettings.activePreset = presetId;
-  } else {
-    currentSettings.activePreset = 'custom';
-  }
+// Instant lock-free atomic push + debounced disk save for 60+ FPS zero-lag feel
+let persistTimer: number | null = null;
+function pushDspLive(presetId?: string) {
+  currentSettings.activePreset = presetId !== undefined ? presetId : 'custom';
   renderPresets();
-  if (pushTimer) window.clearTimeout(pushTimer);
-  pushTimer = window.setTimeout(() => {
-    void invoke('update_dsp', {
-      dsp: currentSettings.dsp,
-      activePreset: currentSettings.activePreset === 'custom' ? null : currentSettings.activePreset,
-    });
-  }, 16);
+  void invoke('update_dsp_live', {
+    dsp: currentSettings.dsp,
+    activePreset: currentSettings.activePreset === 'custom' ? null : currentSettings.activePreset,
+  });
+  if (persistTimer) window.clearTimeout(persistTimer);
+  persistTimer = window.setTimeout(() => {
+    void invoke('persist_settings');
+  }, 400);
 }
 
 async function applyDeviceRouting() {
@@ -370,9 +453,9 @@ async function applyDeviceRouting() {
     currentSettings.inputDevice = selInput.value;
     currentSettings.mainOutputDevice = selMainOut.value;
     currentSettings.monitorOutputDevice = selMonOut.value;
-    masterSubline.textContent = status;
+    engineLiveLabel.textContent = status;
   } catch (err) {
-    masterSubline.textContent = `Error: ${String(err)}`;
+    engineLiveLabel.textContent = `Aviso: ${String(err)}`;
   }
 }
 
@@ -399,7 +482,7 @@ function wireRotaryKnobs() {
     bassBody: (v) => { currentSettings.dsp.bassBody = v; },
   };
 
-  document.querySelectorAll<HTMLElement>('.rotary-wrap').forEach((wrap) => {
+  document.querySelectorAll<HTMLElement>('.rotary').forEach((wrap) => {
     const key = wrap.dataset.knob!;
     const min = parseFloat(wrap.dataset.min!);
     const max = parseFloat(wrap.dataset.max!);
@@ -415,106 +498,155 @@ function wireRotaryKnobs() {
       startVal = getters[key]();
       wrap.setPointerCapture(ev.pointerId);
     });
-
     wrap.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
       const dy = startY - ev.clientY;
-      const delta = (dy / 140) * (max - min);
-      const next = Math.max(min, Math.min(max, startVal + delta));
+      const next = Math.max(min, Math.min(max, startVal + (dy / 135) * (max - min)));
       setters[key](next);
       renderAllControls();
-      pushDsp();
+      pushDspLive();
     });
-
-    wrap.addEventListener('pointerup', () => {
-      dragging = false;
-    });
-
-    wrap.addEventListener('wheel', (ev) => {
-      ev.preventDefault();
-      const step = (max - min) * 0.03 * (ev.deltaY < 0 ? 1 : -1);
-      const next = Math.max(min, Math.min(max, getters[key]() + step));
-      setters[key](next);
-      renderAllControls();
-      pushDsp();
-    }, { passive: false });
-
+    wrap.addEventListener('pointerup', () => { dragging = false; });
+    wrap.addEventListener(
+      'wheel',
+      (ev) => {
+        ev.preventDefault();
+        const step = (max - min) * 0.03 * (ev.deltaY < 0 ? 1 : -1);
+        setters[key](Math.max(min, Math.min(max, getters[key]() + step)));
+        renderAllControls();
+        pushDspLive();
+      },
+      { passive: false }
+    );
     wrap.addEventListener('dblclick', () => {
       setters[key](defVal);
       renderAllControls();
-      pushDsp();
+      pushDspLive();
     });
   });
 }
 
-function wireVerticalFader(
-  trackId: string,
-  getVal: () => number,
-  setVal: (v: number) => void
-) {
+function wireVerticalFader(trackId: string, getVal: () => number, setVal: (v: number) => void) {
   const track = el<HTMLDivElement>(trackId);
   const min = parseFloat(track.dataset.min!);
   const max = parseFloat(track.dataset.max!);
   const defVal = parseFloat(track.dataset.default!);
   let dragging = false;
 
-  const updateFromClientY = (clientY: number) => {
+  const updateY = (clientY: number) => {
     const rect = track.getBoundingClientRect();
     const norm = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
     setVal(min + norm * (max - min));
     renderAllControls();
-    pushDsp();
+    pushDspLive();
   };
 
   track.addEventListener('pointerdown', (ev) => {
     dragging = true;
     track.setPointerCapture(ev.pointerId);
-    updateFromClientY(ev.clientY);
+    updateY(ev.clientY);
   });
   track.addEventListener('pointermove', (ev) => {
-    if (dragging) updateFromClientY(ev.clientY);
+    if (dragging) updateY(ev.clientY);
   });
-  track.addEventListener('pointerup', () => {
-    dragging = false;
-  });
-  track.addEventListener('wheel', (ev) => {
-    ev.preventDefault();
-    const step = (ev.deltaY < 0 ? 0.5 : -0.5);
-    setVal(Math.max(min, Math.min(max, getVal() + step)));
-    renderAllControls();
-    pushDsp();
-  }, { passive: false });
+  track.addEventListener('pointerup', () => { dragging = false; });
+  track.addEventListener(
+    'wheel',
+    (ev) => {
+      ev.preventDefault();
+      setVal(Math.max(min, Math.min(max, getVal() + (ev.deltaY < 0 ? 0.5 : -0.5))));
+      renderAllControls();
+      pushDspLive();
+    },
+    { passive: false }
+  );
   track.addEventListener('dblclick', () => {
     setVal(defVal);
     renderAllControls();
-    pushDsp();
+    pushDspLive();
+  });
+}
+
+function wireGuideMode() {
+  document.addEventListener('pointerover', (ev) => {
+    if (!currentSettings?.guideMode) return;
+    const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>('[data-guide-title]');
+    if (!target) return;
+    guideTitle.textContent = target.dataset.guideTitle ?? '';
+    guideDesc.textContent = target.dataset.guideDesc ?? '';
   });
 }
 
 function wireEvents() {
-  // Custom window controls
+  // Window & Topbar Controls
   el('btn-win-min').addEventListener('click', () => void invoke('window_minimize'));
   el('btn-tray').addEventListener('click', () => void invoke('minimize_to_tray'));
-  el('btn-win-close').addEventListener('click', () => void invoke('minimize_to_tray'));
+  el('btn-win-close').addEventListener('click', () => void invoke('handle_close_action'));
   btnResetClip.addEventListener('click', () => void invoke('reset_clip'));
-  btnSoundPanel.addEventListener('click', () => void invoke('open_windows_sound_panel'));
 
-  // Center Rack Tabs
-  document.querySelectorAll<HTMLButtonElement>('.rack-tab').forEach((tab) => {
+  // Guide Mode Button
+  btnGuide.addEventListener('click', () => {
+    currentSettings.guideMode = !currentSettings.guideMode;
+    savePrefs();
+  });
+
+  // Settings Collapsible Dropdown
+  btnSettings.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const opening = settingsDropdown.hidden;
+    settingsDropdown.hidden = !opening;
+    btnSettings.setAttribute('aria-expanded', String(opening));
+  });
+  document.addEventListener('click', (ev) => {
+    if (!settingsDropdown.hidden && !settingsDropdown.contains(ev.target as Node) && ev.target !== btnSettings) {
+      closeSettingsPanel();
+    }
+  });
+
+  btnThemeLight.addEventListener('click', () => {
+    currentSettings.theme = 'light';
+    savePrefs();
+  });
+  btnThemeDark.addEventListener('click', () => {
+    currentSettings.theme = 'dark';
+    savePrefs();
+  });
+  swGuide.addEventListener('click', () => {
+    currentSettings.guideMode = !currentSettings.guideMode;
+    savePrefs();
+  });
+  swCloseTray.addEventListener('click', () => {
+    currentSettings.closeToTray = !currentSettings.closeToTray;
+    savePrefs();
+  });
+  btnRefreshDev.addEventListener('click', async () => {
+    const devs = await invoke<DeviceList>('refresh_devices');
+    populateDeviceSelects(devs);
+    closeSettingsPanel();
+  });
+  btnSoundPanel.addEventListener('click', () => {
+    void invoke('open_windows_sound_panel');
+    closeSettingsPanel();
+  });
+  btnQuitApp.addEventListener('click', () => void invoke('quit_app'));
+
+  // Underline Tabs with Smooth Sliding Indicator
+  document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((tab) => {
     tab.addEventListener('click', () => {
       const target = tab.dataset.tab!;
-      document.querySelectorAll('.rack-tab').forEach((t) => {
+      document.querySelectorAll('.tab-btn').forEach((t) => {
         const active = t === tab;
         t.classList.toggle('active', active);
         t.setAttribute('aria-selected', String(active));
       });
-      document.querySelectorAll('.tab-panel').forEach((panel) => {
-        panel.classList.toggle('active', panel.id === `panel-${target}`);
+      document.querySelectorAll('.tab-pane').forEach((pane) => {
+        pane.classList.toggle('active', pane.id === `panel-${target}`);
       });
+      positionTabIndicator();
     });
   });
 
-  // Hardware switches
+  // Routing & Processing Toggles
   btnBusA.addEventListener('click', async () => {
     currentSettings.monitorEnabled = !currentSettings.monitorEnabled;
     renderAllControls();
@@ -523,47 +655,47 @@ function wireEvents() {
   btnBusB.addEventListener('click', () => {
     currentSettings.dsp.busBEnabled = !currentSettings.dsp.busBEnabled;
     renderAllControls();
-    pushDsp(currentSettings.activePreset);
+    pushDspLive(currentSettings.activePreset);
   });
   btnMono.addEventListener('click', () => {
     currentSettings.dsp.mono = !currentSettings.dsp.mono;
     renderAllControls();
-    pushDsp();
+    pushDspLive();
   });
   btnLowcut.addEventListener('click', () => {
     currentSettings.dsp.lowCut = !currentSettings.dsp.lowCut;
     renderAllControls();
-    pushDsp();
+    pushDspLive();
   });
   btnMute.addEventListener('click', () => {
     currentSettings.dsp.muted = !currentSettings.dsp.muted;
     renderAllControls();
-    pushDsp(currentSettings.activePreset);
+    pushDspLive(currentSettings.activePreset);
   });
   btnGateToggle.addEventListener('click', () => {
     currentSettings.dsp.gateEnabled = !currentSettings.dsp.gateEnabled;
     renderAllControls();
-    pushDsp();
+    pushDspLive();
   });
   btnLimiterToggle.addEventListener('click', () => {
     currentSettings.dsp.limiterEnabled = !currentSettings.dsp.limiterEnabled;
     renderAllControls();
-    pushDsp();
+    pushDspLive();
   });
   btnRadioToggle.addEventListener('click', () => {
     currentSettings.dsp.radioMode = !currentSettings.dsp.radioMode;
     renderAllControls();
-    pushDsp();
+    pushDspLive();
   });
 
-  // 2D Tone Pad
+  // 2D Tone Pad (instant live updates)
   let draggingPad = false;
   const setPad = (ev: PointerEvent) => {
     const r = tonePad.getBoundingClientRect();
     currentSettings.dsp.toneX = Math.max(-1, Math.min(1, ((ev.clientX - r.left) / r.width) * 2 - 1));
     currentSettings.dsp.toneY = Math.max(-1, Math.min(1, 1 - ((ev.clientY - r.top) / r.height) * 2));
     updateToneVisual(currentSettings.dsp.toneX, currentSettings.dsp.toneY);
-    pushDsp();
+    pushDspLive();
   };
   tonePad.addEventListener('pointerdown', (ev) => {
     draggingPad = true;
@@ -578,35 +710,20 @@ function wireEvents() {
     currentSettings.dsp.toneX = 0;
     currentSettings.dsp.toneY = 0;
     updateToneVisual(0, 0);
-    pushDsp();
+    pushDspLive();
   });
 
   // Devices
   selInput.addEventListener('change', () => void applyDeviceRouting());
   selMainOut.addEventListener('change', () => void applyDeviceRouting());
   selMonOut.addEventListener('change', () => void applyDeviceRouting());
-  btnRefreshDev.addEventListener('click', async () => {
-    const devices = await invoke<DeviceList>('refresh_devices');
-    populateDeviceSelects(devices);
-  });
 
   // Faders & Rotary Knobs
-  wireVerticalFader(
-    'fader-gain',
-    () => currentSettings.dsp.gainDb,
-    (v) => { currentSettings.dsp.gainDb = v; }
-  );
-  wireVerticalFader(
-    'fader-bus-a',
-    () => currentSettings.dsp.busAGainDb,
-    (v) => { currentSettings.dsp.busAGainDb = v; }
-  );
-  wireVerticalFader(
-    'fader-bus-b',
-    () => currentSettings.dsp.busBGainDb,
-    (v) => { currentSettings.dsp.busBGainDb = v; }
-  );
+  wireVerticalFader('fader-gain', () => currentSettings.dsp.gainDb, (v) => { currentSettings.dsp.gainDb = v; });
+  wireVerticalFader('fader-bus-a', () => currentSettings.dsp.busAGainDb, (v) => { currentSettings.dsp.busAGainDb = v; });
+  wireVerticalFader('fader-bus-b', () => currentSettings.dsp.busBGainDb, (v) => { currentSettings.dsp.busBGainDb = v; });
   wireRotaryKnobs();
+  wireGuideMode();
 }
 
 async function bootstrap() {
@@ -615,11 +732,21 @@ async function bootstrap() {
   currentSettings = initial.settings;
   presetsList = initial.presets;
   iconsList = initial.iconOptions;
-  masterSubline.textContent = initial.statusMessage;
 
+  applyThemeAndPrefs();
   populateDeviceSelects(initial.devices);
   renderAllControls();
   wireEvents();
+  requestAnimationFrame(positionTabIndicator);
+
+  // Hydrate devices once background audio scan completes (fast startup)
+  await listen<DevicesReadyPayload>('devices-ready', (event) => {
+    currentSettings = event.payload.settings;
+    populateDeviceSelects(event.payload.devices);
+    applyThemeAndPrefs();
+    renderAllControls();
+    engineLiveLabel.textContent = event.payload.statusMessage;
+  });
 
   await listen<MeterSnapshot>('meter-update', (event) => {
     const m = event.payload;
@@ -627,22 +754,23 @@ async function bootstrap() {
     lcdInFill.style.width = `${dbToPct(m.inputDb)}%`;
     lcdOutFill.style.width = `${dbToPct(m.outputDb)}%`;
     lcdPeakMark.style.left = `${dbToPct(m.peakDb)}%`;
-    dbReadout.textContent = `${m.outputDb.toFixed(1)} dB`;
+    dbReadout.textContent = `${fmtNum(m.outputDb, 1)} dB`;
 
     zoneBadge.textContent = ZONE_LABELS[m.zone];
-    zoneBadge.className = `lcd-zone zone-${m.zone}`;
+    zoneBadge.className = `level-pill zone-${m.zone}`;
     btnResetClip.hidden = !m.clipping;
 
-    gateStatusText.textContent = m.gateOpen ? 'GATE: ABIERTO' : 'GATE: CERRADO';
-    grStatusText.textContent = `GR: -${m.gainReductionDb.toFixed(1)} dB`;
-    engineSpec.textContent = `${Math.round(m.sampleRate / 1000)} kHz · RUST DSP`;
+    gateDot.classList.toggle('open', m.gateOpen);
+    gateStatusText.textContent = m.gateOpen ? 'Gate abierto' : 'Gate cerrado';
+    grStatusText.textContent = `Reducción ${m.gainReductionDb.toFixed(1)} dB`;
     if (m.statusMessage) {
-      masterSubline.textContent = m.statusMessage;
+      engineLiveLabel.textContent = m.statusMessage;
     }
   });
 
   await listen<AppSettings>('settings-sync', (event) => {
     currentSettings = event.payload;
+    applyThemeAndPrefs();
     renderAllControls();
   });
 }

@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 use crate::audio::dsp::DspParams;
 use crate::audio::engine::DeviceList;
 
+fn default_theme() -> String {
+    "light".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetDef {
@@ -26,6 +34,12 @@ pub struct AppSettings {
     pub monitor_enabled: bool,
     pub active_preset: String,
     pub icon_option: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default)]
+    pub guide_mode: bool,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
     pub dsp: DspParams,
 }
 
@@ -37,7 +51,10 @@ impl Default for AppSettings {
             monitor_output_device: "default".to_string(),
             monitor_enabled: false,
             active_preset: "my-voice".to_string(),
-            icon_option: "kora-steel".to_string(),
+            icon_option: "kora-ink-mic".to_string(),
+            theme: "light".to_string(),
+            guide_mode: false,
+            close_to_tray: true,
             dsp: preset_by_id("my-voice").map(|p| p.dsp).unwrap_or_default(),
         }
     }
@@ -47,8 +64,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
     vec![
         PresetDef {
             id: "my-voice".to_string(),
-            name: "MI VOZ".to_string(),
-            subtitle: "Migrado desde tu perfil real (cálido, presente, sin picos)".to_string(),
+            name: "Mi voz".to_string(),
+            subtitle: "Tono cálido y presente equilibrado para uso diario".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -73,8 +90,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
         },
         PresetDef {
             id: "natural".to_string(),
-            name: "NATURAL".to_string(),
-            subtitle: "Transparente con filtro anti-retumbo y limitador".to_string(),
+            name: "Natural".to_string(),
+            subtitle: "Voz limpia y transparente con limitador de seguridad".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -99,8 +116,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
         },
         PresetDef {
             id: "discord".to_string(),
-            name: "DISCORD".to_string(),
-            subtitle: "Gate firme contra teclado + claridad en partidas".to_string(),
+            name: "Discord".to_string(),
+            subtitle: "Gate firme contra teclado y claridad sobre el juego".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -125,8 +142,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
         },
         PresetDef {
             id: "meeting".to_string(),
-            name: "REUNIÓN".to_string(),
-            subtitle: "Nivel constante y máxima inteligibilidad vocal".to_string(),
+            name: "Reunión".to_string(),
+            subtitle: "Volumen estable y máxima nitidez al hablar".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -151,8 +168,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
         },
         PresetDef {
             id: "radio".to_string(),
-            name: "RADIO".to_string(),
-            subtitle: "Cuerpo profundo, calidez armónica y compresión broadcast".to_string(),
+            name: "Radio".to_string(),
+            subtitle: "Cuerpo profundo, calidez armónica y voz de locución".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -187,56 +204,68 @@ fn config_path() -> Option<PathBuf> {
         .map(|dirs| dirs.config_dir().join("settings.json"))
 }
 
-pub fn load_or_init_settings(devices: &DeviceList) -> AppSettings {
+/// Instant disk read (< 1ms) so the window opens immediately without waiting for WASAPI.
+pub fn load_saved_settings_fast() -> (AppSettings, bool) {
+    let valid_icons = ["kora-ink-mic", "kora-ink-wave", "kora-ink-crest", "kora-ink-pulse"];
     if let Some(path) = config_path() {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
-                let valid_icons = [
-                    "kora-steel",
-                    "kora-fader",
-                    "kora-brass",
-                    "kora-stencil",
-                    "kora-aperture",
-                ];
+                let mut changed = false;
                 if !valid_icons.contains(&parsed.icon_option.as_str()) {
-                    parsed.icon_option = "kora-steel".to_string();
+                    parsed.icon_option = "kora-ink-mic".to_string();
+                    changed = true;
+                }
+                if parsed.theme != "light" && parsed.theme != "dark" {
+                    parsed.theme = "light".to_string();
+                    changed = true;
+                }
+                if changed {
                     let _ = save_settings(&parsed);
                 }
-                return parsed;
+                return (parsed, true);
             }
         }
     }
+    (AppSettings::default(), false)
+}
 
-    let mut settings = AppSettings::default();
-    if let Some(hyperx) = devices
-        .inputs
-        .iter()
-        .find(|d| d.name.to_lowercase().contains("hyperx"))
-    {
-        settings.input_device = hyperx.name.clone();
-    } else if let Some(def) = devices.inputs.iter().find(|d| d.is_default) {
-        settings.input_device = def.name.clone();
+pub fn apply_smart_device_defaults(settings: &mut AppSettings, devices: &DeviceList) {
+    if settings.input_device == "default" {
+        if let Some(hyperx) = devices
+            .inputs
+            .iter()
+            .find(|d| d.name.to_lowercase().contains("hyperx"))
+        {
+            settings.input_device = hyperx.name.clone();
+        } else if let Some(def) = devices.inputs.iter().find(|d| d.is_default) {
+            settings.input_device = def.name.clone();
+        }
     }
 
-    if let Some(virt) = devices.outputs.iter().find(|d| {
-        let l = d.name.to_lowercase();
-        l.contains("koramic") || l.contains("korabus") || l.contains("cable input") || l.contains("voicemeeter input")
-    }) {
-        settings.main_output_device = virt.name.clone();
+    if settings.main_output_device == "none" {
+        if let Some(virt) = devices.outputs.iter().find(|d| {
+            let l = d.name.to_lowercase();
+            l.contains("koramic")
+                || l.contains("korabus")
+                || l.contains("cable input")
+                || l.contains("voicemeeter input")
+        }) {
+            settings.main_output_device = virt.name.clone();
+        }
     }
 
-    if let Some(phones) = devices
-        .outputs
-        .iter()
-        .find(|d| d.name.to_lowercase().contains("auriculares") || d.name.to_lowercase().contains("headphones"))
-    {
-        settings.monitor_output_device = phones.name.clone();
-    } else if let Some(def) = devices.outputs.iter().find(|d| d.is_default) {
-        settings.monitor_output_device = def.name.clone();
+    if settings.monitor_output_device == "default" {
+        if let Some(phones) = devices.outputs.iter().find(|d| {
+            let l = d.name.to_lowercase();
+            l.contains("auriculares") || l.contains("headphones")
+        }) {
+            settings.monitor_output_device = phones.name.clone();
+        } else if let Some(def) = devices.outputs.iter().find(|d| d.is_default) {
+            settings.monitor_output_device = def.name.clone();
+        }
     }
 
-    let _ = save_settings(&settings);
-    settings
+    let _ = save_settings(settings);
 }
 
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {

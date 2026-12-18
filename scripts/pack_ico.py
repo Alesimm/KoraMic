@@ -1,4 +1,4 @@
-"""Pack resvg-rendered 1024px PNGs into multi-resolution Windows .ico and Tauri icons."""
+"""Pack resvg-rendered 1024px woodblock PNGs into multi-resolution Windows .ico and Tauri icons."""
 from pathlib import Path
 import shutil
 from PIL import Image
@@ -9,8 +9,8 @@ TAURI = ROOT / "src-tauri" / "icons"
 VARIANTS = TAURI / "variants"
 ICO_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 
-IDS = ["kora-steel", "kora-fader", "kora-brass", "kora-stencil", "kora-aperture"]
-DEFAULT_ID = "kora-steel"
+IDS = ["kora-ink-mic", "kora-ink-wave", "kora-ink-crest", "kora-ink-pulse"]
+DEFAULT_ID = "kora-ink-mic"
 
 VARIANTS.mkdir(parents=True, exist_ok=True)
 

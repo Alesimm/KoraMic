@@ -19,20 +19,20 @@ KoraMic es una alternativa moderna, abierta y ultraligera a consolas complejas c
 
 ---
 
-## Qué incluye `v0.2.0` (Consola Nativa de Estudio)
+## Qué incluye `v0.3.0` (Diseño Minimalista Claro/Oscuro + Modo Guía)
 
-1. **Interfaz de Consola Horizontal sin scroll ni barra de navegador (`980 × 568`)**:
-   - Ventana sin bordes de Windows/Edge (`decorations: false`) con barra de título metálica propia, perillas rotatorias táctiles, faders verticales con lectura digital en dB y vúmetro vertical LED de 24 segmentos + pantalla LCD dual `IN / OUT`.
-2. **Doble Bus Independiente (`Bus A · Monitor` + `Bus B · KoraBus`)**:
-   - **Bus A (Monitor):** tus auriculares con fader y botón `▸ A` para escucharte en vivo al calibrar tu voz.
-   - **Bus B (KoraBus):** salida virtual dedicada hacia Discord, OBS o juegos con volumen independiente (`▸ B`) para mantener tu micrófono físico separado y limpio.
-3. **Procesamiento DSP en Rust puro (`cpal` + `ringbuf` lock-free)**:
-   - **Pad 2D de Color y Tono** (`Cálido ↔ Brillo` / `Suave ↔ Presencia`), **Ecualizador de 3 bandas** (`Graves`, `Medios`, `Agudos`), **Compresor / Dinámica**, **Noise Gate** con umbral ajustable, **Filtro Anti-Retumbo (HPF 80 Hz)**, **Limitador `-0.5 dBFS`** y **Laboratorio Experimental** (*Tube Drive*, *Sub-Grave* y *Modo Radio*).
-   - **5 Presets en 1 clic**: *MI VOZ*, *NATURAL*, *DISCORD*, *REUNIÓN* y *RADIO*.
-4. **Instancia única + Modo Ligero ("Solo Rust")**:
-   - Protección nativa `single-instance`: si KoraMic está corriendo en la bandeja del sistema y lo vuelves a abrir desde el Escritorio, despierta la ventana existente sin duplicar procesos ni íconos.
-   - Al pulsar **TRAY** o **✕**, destruye el WebView por completo y deja solo el motor nativo de Rust (~6 MB privados).
-5. **5 Íconos vectoriales con la "K" de Kora** intercambiables en vivo (*Kora Steel*, *Kora Fader*, *Kora Brass*, *Kora Stencil* y *Kora Slate*).
+1. **Diseño minimalista nativo en Modo Claro por defecto + Modo Oscuro (`984 × 598`, cero scroll)**:
+   - Barra superior limpia con marca propia (`Kora Mic`), selector de perfiles rápidos (`Mi voz`, `Natural`, `Discord`, `Reunión`, `Radio`), **Modo Guía** interactivo y menú desplegable de **Ajustes**.
+   - **Arranque instantáneo (~250 ms):** la interfaz abre al instante mientras el motor de audio detecta dispositivos en segundo plano, con animaciones suaves y cero texto técnico innecesario.
+2. **Modo Guía interactivo (`Guía`)**:
+   - Actívalo desde la barra superior o en **Ajustes** y pasa el ratón por cualquier control para leer en español sencillo exactamente qué hace y cómo escucharte en vivo con **Oír en A**.
+3. **Motor vocal mejorado y audible al instante**:
+   - **Panel 2D de Tono** con rango vocal amplio (`±11 dB` en `190 Hz / 2.6 kHz / 5.2 kHz`) para notar inmediatamente cada movimiento entre *Cálido*, *Brillo*, *Presencia* y *Suave*.
+   - **Ecualizador de 3 bandas** (`Graves`, `Medios`, `Agudos`), **Dinámica**, **Umbral del gate**, **Noise gate**, **Limitador `-0.5 dB`**, **HPF**, **Mono** y pestaña **Experimental** (*Calidez*, *Cuerpo grave*, *Modo Radio*).
+   - **Doble Bus independiente:** `Monitor (Bus A)` para escucharte en tus auriculares y `Korabus (Bus B)` para enviar tu voz procesada a Discord, juegos o reuniones.
+4. **Instancia única + Modo Bandeja + 4 Íconos grabados en tinta con sello K rojo**:
+   - Protección nativa `single-instance` (sin íconos duplicados en la bandeja) y liberación total de WebView al cerrar a la bandeja (~6 MB privados).
+   - 4 íconos estilo grabado en tinta sobre fondo negro con el sello rojo **K** (*Kora Estudio*, *Kora Resonancia*, *Kora Creciente* y *Kora Pulso*) intercambiables en 1 clic desde la pestaña **Íconos**.
 
 ---
 

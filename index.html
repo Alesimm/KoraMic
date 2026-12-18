@@ -1,331 +1,553 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>KoraMic Console</title>
+    <title>Kora Mic</title>
   </head>
   <body>
-    <div class="chassis">
-      <!-- Custom Native Console Titlebar (no Edge/Windows chrome) -->
-      <header class="titlebar" data-tauri-drag-region>
-        <div class="brand-cluster" data-tauri-drag-region>
-          <img id="brand-icon" class="brand-mark" src="/icons/kora-steel.png" alt="KoraMic" />
-          <div class="brand-badge" data-tauri-drag-region>
-            <span class="badge-kora">KORA</span><span class="badge-mic">MIC</span>
+    <div class="app-frame">
+      <!-- Clean Minimalist Top Bar (Custom Titlebar) -->
+      <header class="topbar" data-tauri-drag-region>
+        <div class="brand-area" data-tauri-drag-region>
+          <img id="brand-icon" class="brand-icon" src="/icons/kora-ink-mic.png" alt="Kora Mic" />
+          <div class="brand-name" data-tauri-drag-region>
+            <strong>Kora</strong> <span>Mic</span>
           </div>
-          <span class="chassis-spec" id="engine-spec">48 kHz · RUST DSP</span>
         </div>
 
-        <nav class="presets-bar" aria-label="Perfiles de voz">
-          <div id="presets-container" class="presets-row"></div>
+        <nav class="presets-nav" aria-label="Perfiles de voz">
+          <div id="presets-container" class="presets-list"></div>
         </nav>
 
-        <div class="win-controls">
-          <button id="btn-win-min" type="button" class="win-btn" title="Minimizar">—</button>
-          <button id="btn-tray" type="button" class="win-btn win-btn-tray" title="Modo Ligero: cierra la UI y deja solo el motor Rust en la bandeja">TRAY</button>
-          <button id="btn-win-close" type="button" class="win-btn win-btn-close" title="Enviar a la bandeja (Motor Rust activo)">✕</button>
+        <div class="topbar-actions">
+          <button
+            id="btn-guide"
+            type="button"
+            class="top-pill"
+            aria-pressed="false"
+            data-guide-title="Modo Guía interactivo"
+            data-guide-desc="Actívalo y pasa el ratón por encima de cualquier botón, perilla o barra para ver qué hace exactamente."
+          >
+            Guía
+          </button>
+
+          <div class="settings-anchor">
+            <button
+              id="btn-settings"
+              type="button"
+              class="top-pill"
+              aria-expanded="false"
+              aria-controls="settings-dropdown"
+              data-guide-title="Configuración de la app"
+              data-guide-desc="Cambia entre modo claro y oscuro, activa la guía rápida, configura el cierre a la bandeja o abre el sonido de Windows."
+            >
+              Ajustes
+            </button>
+
+            <!-- Collapsible Animated Settings Dropdown -->
+            <div id="settings-dropdown" class="settings-panel" hidden>
+              <div class="settings-group">
+                <span class="settings-label">Apariencia</span>
+                <div class="theme-segmented" role="group" aria-label="Tema de la interfaz">
+                  <button id="btn-theme-light" type="button" class="seg-btn active">Claro</button>
+                  <button id="btn-theme-dark" type="button" class="seg-btn">Oscuro</button>
+                </div>
+              </div>
+
+              <div class="settings-divider"></div>
+
+              <div class="settings-row">
+                <div>
+                  <span class="settings-row-title">Modo Guía</span>
+                  <span class="settings-row-sub">Explica cada control al pasar el ratón</span>
+                </div>
+                <button id="sw-guide" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+              </div>
+
+              <div class="settings-row">
+                <div>
+                  <span class="settings-row-title">Cerrar a la bandeja</span>
+                  <span class="settings-row-sub">Sigue procesando tu voz en segundo plano</span>
+                </div>
+                <button id="sw-close-tray" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+              </div>
+
+              <div class="settings-divider"></div>
+
+              <div class="settings-actions">
+                <button id="btn-refresh-dev" type="button" class="settings-action-btn">Actualizar dispositivos de audio</button>
+                <button id="btn-sound-panel" type="button" class="settings-action-btn">Abrir panel de sonido de Windows</button>
+                <button id="btn-quit-app" type="button" class="settings-action-btn danger">Salir por completo de Kora Mic</button>
+              </div>
+            </div>
+          </div>
+
+          <span class="top-sep"></span>
+          <button
+            id="btn-tray"
+            type="button"
+            class="win-text-btn"
+            data-guide-title="Enviar a la bandeja"
+            data-guide-desc="Cierra esta ventana para ahorrar memoria mientras tu micrófono sigue activo y procesado en segundo plano."
+          >
+            Bandeja
+          </button>
+          <button id="btn-win-min" type="button" class="win-sym-btn" title="Minimizar">–</button>
+          <button id="btn-win-close" type="button" class="win-sym-btn" title="Cerrar">×</button>
         </div>
       </header>
 
-      <!-- Main 3-Column Horizontal Console (Zero Scroll) -->
-      <main class="console-grid">
-        <!-- COLUMN 1: MIC INPUT STRIP -->
-        <section class="module strip-mic" aria-label="Canal de Micrófono">
-          <div class="module-head">
-            <span class="ch-tag">1</span>
-            <div class="head-select-wrap">
-              <span class="head-kicker">ENTRADA MICRÓFONO</span>
-              <select id="sel-input" class="console-select" aria-label="Micrófono de entrada"></select>
-            </div>
-            <button id="btn-refresh-dev" type="button" class="mini-icon-btn" title="Actualizar dispositivos">↻</button>
+      <!-- Main 3-Column Studio Workspace (Zero Scroll) -->
+      <main class="workspace">
+        <!-- LEFT COLUMN: ENTRADA -->
+        <section class="col col-left" aria-label="Entrada de micrófono">
+          <div class="col-header">
+            <span class="col-title">Entrada</span>
           </div>
 
-          <!-- Top Row: 2D Color Pad + Dynamics Knob -->
-          <div class="strip-top-rack">
-            <div class="pad-housing">
-              <div class="rack-label-row">
-                <span>COLOR / TONO</span>
-                <span id="tone-readout" class="mono-dim">-0.28 / +0.22</span>
-              </div>
-              <div id="tone-pad" class="tone-pad" tabindex="0" title="Arrastra para ajustar tono (doble clic para centrar)">
-                <span class="axis-tag ax-top">PRES</span>
-                <span class="axis-tag ax-bot">SUAVE</span>
-                <span class="axis-tag ax-left">CÁLIDO</span>
-                <span class="axis-tag ax-right">BRILLO</span>
-                <div class="pad-grid-h"></div>
-                <div class="pad-grid-v"></div>
-                <div id="tone-knob" class="pad-cursor"></div>
-              </div>
-            </div>
+          <div
+            class="select-wrap"
+            data-guide-title="Micrófono de entrada"
+            data-guide-desc="Elige el micrófono físico que quieres mejorar. Kora Mic procesa tu voz en tiempo real."
+          >
+            <select id="sel-input" class="studio-select" aria-label="Micrófono de entrada"></select>
+          </div>
 
-            <div class="audibility-housing">
-              <span class="rack-label-center">DINÁMICA</span>
-              <div class="rotary-wrap" data-knob="comp" data-min="0" data-max="1" data-default="0.40" title="Arrastra arriba/abajo para compresión vocal (doble clic = reset)">
-                <svg class="rotary-svg" viewBox="0 0 84 84">
-                  <circle class="rotary-track" cx="42" cy="42" r="32" />
-                  <circle class="rotary-arc" id="arc-comp" cx="42" cy="42" r="32" />
-                </svg>
-                <div class="rotary-cap" id="cap-comp"><span class="rotary-pointer"></span></div>
+          <div class="gain-hero">
+            <div id="out-gain" class="hero-db">−1.1<span>dB</span></div>
+          </div>
+
+          <div class="input-fader-area">
+            <div
+              id="vu-strip"
+              class="vu-leds"
+              data-guide-title="Medidor de nivel"
+              data-guide-desc="Muestra el volumen real de tu voz. Mantén las barras en zona media-alta sin llegar al rojo para sonar claro."
+            ></div>
+
+            <div
+              class="v-fader"
+              id="fader-gain"
+              data-min="-24"
+              data-max="24"
+              data-default="0"
+              data-guide-title="Ganancia del micrófono"
+              data-guide-desc="Sube o baja la fuerza con la que entra tu voz. Haz doble clic en la barra para volver a 0.0 dB."
+            >
+              <div class="v-fader-bar">
+                <div id="fill-gain" class="v-fader-fill"></div>
               </div>
-              <span id="val-comp" class="mono-readout">40%</span>
+              <div id="thumb-gain" class="v-fader-thumb"></div>
             </div>
           </div>
 
-          <!-- Bottom Row: LED Meter + Hardware Routing Buttons + Vertical Fader -->
-          <div class="strip-fader-deck">
-            <div class="vu-column">
-              <div id="vu-strip" class="vu-led-stack" aria-label="Vúmetro de entrada"></div>
-              <span class="vu-foot">dB</span>
+          <div class="fader-label">Ganancia</div>
+
+          <div class="routing-grid">
+            <button
+              id="btn-bus-a"
+              type="button"
+              class="soft-btn"
+              aria-pressed="false"
+              data-guide-title="Oír en A (Escucharte)"
+              data-guide-desc="Activa este botón para escuchar tu propia voz en tus auriculares y notar al instante cada cambio de tono, EQ o efecto."
+            >
+              Oír en A
+            </button>
+            <button
+              id="btn-bus-b"
+              type="button"
+              class="soft-btn"
+              aria-pressed="true"
+              data-guide-title="Oír en B (Korabus)"
+              data-guide-desc="Envía tu voz ya procesada a la salida B (Korabus) para usarla en Discord, juegos o reuniones."
+            >
+              Oír en B
+            </button>
+            <button
+              id="btn-mono"
+              type="button"
+              class="soft-btn btn-mono"
+              aria-pressed="true"
+              data-guide-title="Modo Mono"
+              data-guide-desc="Centra tu micrófono por igual en ambos oídos (recomendado para la mayoría de micrófonos)."
+            >
+              Mono
+            </button>
+            <button
+              id="btn-lowcut"
+              type="button"
+              class="soft-btn btn-accent"
+              aria-pressed="true"
+              data-guide-title="HPF (Filtro anti-retumbo)"
+              data-guide-desc="Elimina vibraciones graves molestas del escritorio, ventiladores o golpes en el micrófono."
+            >
+              HPF
+            </button>
+          </div>
+
+          <button
+            id="btn-mute"
+            type="button"
+            class="mute-btn"
+            aria-pressed="false"
+            data-guide-title="Silenciar micrófono"
+            data-guide-desc="Corta tu voz por completo en todas las salidas al instante."
+          >
+            Silenciar
+          </button>
+        </section>
+
+        <!-- CENTER COLUMN: ECUALIZACIÓN / EXPERIMENTAL / ÍCONOS -->
+        <section class="col col-center" aria-label="Ecualización y ajustes de voz">
+          <div class="tabs-bar" role="tablist">
+            <button type="button" class="tab-btn active" data-tab="eq" role="tab" aria-selected="true">Ecualización</button>
+            <button type="button" class="tab-btn" data-tab="lab" role="tab" aria-selected="false">Experimental</button>
+            <button type="button" class="tab-btn" data-tab="icons" role="tab" aria-selected="false">Íconos</button>
+            <span id="tab-indicator" class="tab-indicator"></span>
+          </div>
+
+          <!-- TAB 1: ECUALIZACIÓN (matches reference mockup) -->
+          <div class="tab-pane active" id="panel-eq">
+            <div class="section-row-head">
+              <span class="section-title">Ecualizador de 3 bandas</span>
+              <span class="section-hint">Doble clic restablece a 0 dB</span>
             </div>
 
-            <div class="hw-btn-stack">
-              <button id="btn-bus-a" type="button" class="hw-btn hw-btn-bus" aria-pressed="false" title="Escuchar tu voz en Bus A (Auriculares)">
-                <span class="hw-arrow">▸</span> A
-              </button>
-              <button id="btn-bus-b" type="button" class="hw-btn hw-btn-bus" aria-pressed="true" title="Enviar tu voz procesada a Bus B (KoraBus / Discord)">
-                <span class="hw-arrow">▸</span> B
-              </button>
-              <button id="btn-mono" type="button" class="hw-btn hw-btn-cyan" aria-pressed="true" title="Convertir micrófono a señal Mono centrada">MONO</button>
-              <button id="btn-lowcut" type="button" class="hw-btn hw-btn-amber" aria-pressed="true" title="Filtro paso-alto 80 Hz anti-golpes y retumbo">HPF</button>
-              <button id="btn-mute" type="button" class="hw-btn hw-btn-mute" aria-pressed="false" title="Silenciar micrófono por completo">MUTE</button>
-            </div>
-
-            <div class="fader-column">
-              <div id="out-gain" class="fader-db-big">-1.1<span>dB</span></div>
-              <div class="v-fader-track" id="fader-gain" data-min="-24" data-max="24" data-default="0" title="Arrastra o doble clic para 0.0 dB">
-                <div class="v-fader-ticks"></div>
-                <div class="v-fader-rail">
-                  <div id="fill-gain" class="v-fader-fill"></div>
+            <div class="eq-knobs-row">
+              <div
+                class="knob-unit"
+                data-guide-title="Graves"
+                data-guide-desc="Da más cuerpo y profundidad a tu voz si subes, o quita sonido retumbante si bajas. Arrastra arriba/abajo o usa la rueda."
+              >
+                <span class="knob-label">Graves</span>
+                <div class="rotary" data-knob="eqBass" data-min="-12" data-max="12" data-default="0">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-eqBass" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-eqBass"><span class="r-needle"></span></div>
                 </div>
-                <div id="thumb-gain" class="v-fader-thumb">
-                  <span class="thumb-line"></span>
+                <span id="val-eqBass" class="knob-val">+0.5 dB</span>
+              </div>
+
+              <div
+                class="knob-unit"
+                data-guide-title="Medios"
+                data-guide-desc="Controla el cuerpo principal de la voz humana. Subirlo hace la voz más presente; bajarlo la vuelve más suave."
+              >
+                <span class="knob-label">Medios</span>
+                <div class="rotary" data-knob="eqMid" data-min="-12" data-max="12" data-default="0">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-eqMid" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-eqMid"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-eqMid" class="knob-val">0.0 dB</span>
+              </div>
+
+              <div
+                class="knob-unit"
+                data-guide-title="Agudos"
+                data-guide-desc="Añade aire, nitidez y claridad al hablar. Si las 'S' suenan fuertes, bájalo un poco."
+              >
+                <span class="knob-label">Agudos</span>
+                <div class="rotary" data-knob="eqHigh" data-min="-12" data-max="12" data-default="0">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-eqHigh" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-eqHigh"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-eqHigh" class="knob-val">+0.5 dB</span>
+              </div>
+            </div>
+
+            <div class="lower-split">
+              <!-- Left: 2D Tone Pad -->
+              <div class="tone-col">
+                <div class="section-row-head">
+                  <span class="section-title">Tono</span>
+                  <span id="tone-readout" class="section-hint">−0.28 / +0.22</span>
+                </div>
+                <div
+                  id="tone-pad"
+                  class="tone-pad"
+                  tabindex="0"
+                  data-guide-title="Panel 2D de Tono y Color"
+                  data-guide-desc="Arrastra el punto para moldear el carácter de tu voz: izquierda = más cálida y grave, derecha = más brillante, arriba = más presencia, abajo = más suave. Doble clic para centrar."
+                >
+                  <span class="pad-lbl p-top">Presencia</span>
+                  <span class="pad-lbl p-bot">Suave</span>
+                  <span class="pad-lbl p-left">Cálido</span>
+                  <span class="pad-lbl p-right">Brillo</span>
+                  <div class="pad-axis-h"></div>
+                  <div class="pad-axis-v"></div>
+                  <div id="tone-knob" class="pad-dot"></div>
                 </div>
               </div>
-              <span class="fader-caption">GANANCIA</span>
+
+              <!-- Right: Dinámica y ruido -->
+              <div class="dyn-col">
+                <div class="section-row-head">
+                  <span class="section-title">Dinámica y ruido</span>
+                </div>
+
+                <div class="dyn-knobs">
+                  <div
+                    class="knob-unit sm"
+                    data-guide-title="Dinámica (Compresor)"
+                    data-guide-desc="Nivela tu volumen automáticamente: sube las partes suaves y controla los gritos para sonar siempre parejo."
+                  >
+                    <span class="knob-label">Dinámica</span>
+                    <div class="rotary sm" data-knob="comp" data-min="0" data-max="1" data-default="0.40">
+                      <svg class="rotary-svg" viewBox="0 0 84 84">
+                        <circle class="r-track" cx="42" cy="42" r="33" />
+                        <circle class="r-arc" id="arc-comp" cx="42" cy="42" r="33" />
+                      </svg>
+                      <div class="r-dial" id="cap-comp"><span class="r-needle"></span></div>
+                    </div>
+                    <span id="val-comp" class="knob-val">40 %</span>
+                  </div>
+
+                  <div
+                    class="knob-unit sm"
+                    data-guide-title="Umbral del gate"
+                    data-guide-desc="Define a partir de qué volumen se abre el micrófono. Súbelo si se cuela tu teclado o ventilador al callar."
+                  >
+                    <span class="knob-label">Umbral del gate</span>
+                    <div class="rotary sm" data-knob="gateThresh" data-min="-70" data-max="-18" data-default="-48">
+                      <svg class="rotary-svg" viewBox="0 0 84 84">
+                        <circle class="r-track" cx="42" cy="42" r="33" />
+                        <circle class="r-arc" id="arc-gateThresh" cx="42" cy="42" r="33" />
+                      </svg>
+                      <div class="r-dial" id="cap-gateThresh"><span class="r-needle"></span></div>
+                    </div>
+                    <span id="val-gateThresh" class="knob-val">−48 dB</span>
+                  </div>
+                </div>
+
+                <div class="hairline"></div>
+
+                <div
+                  class="switch-row"
+                  data-guide-title="Noise gate"
+                  data-guide-desc="Silencia automáticamente el ruido de fondo cuando dejas de hablar."
+                >
+                  <span class="switch-label">Noise gate</span>
+                  <button id="btn-gate-toggle" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                </div>
+
+                <div
+                  class="switch-row"
+                  data-guide-title="Limitador anti-saturación"
+                  data-guide-desc="Impide que tu voz se distorsione o reviente los oídos si hablas muy fuerte."
+                >
+                  <span class="switch-label">Limitador</span>
+                  <div class="switch-right">
+                    <span class="switch-meta">−0.5 dB</span>
+                    <button id="btn-limiter-toggle" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                  </div>
+                </div>
+              </div>
             </div>
+
+            <footer class="center-footer">
+              <span class="footer-status">
+                <span id="gate-dot" class="status-dot"></span>
+                <span id="gate-status-text">Gate cerrado</span>
+              </span>
+              <span id="gr-status-text" class="footer-meta">Reducción 0.0 dB</span>
+            </footer>
+          </div>
+
+          <!-- TAB 2: EXPERIMENTAL -->
+          <div class="tab-pane" id="panel-lab">
+            <div class="section-row-head">
+              <span class="section-title">Laboratorio de textura vocal</span>
+              <span class="section-hint">Activa «Oír en A» para escucharlo en vivo</span>
+            </div>
+
+            <div class="eq-knobs-row">
+              <div
+                class="knob-unit"
+                data-guide-title="Calidez armónica"
+                data-guide-desc="Añade saturación suave estilo micrófono de válvulas para dar riqueza y carácter de estudio."
+              >
+                <span class="knob-label">Calidez</span>
+                <div class="rotary" data-knob="drive" data-min="0" data-max="1" data-default="0.08">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-drive" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-drive"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-drive" class="knob-val">8 %</span>
+              </div>
+
+              <div
+                class="knob-unit"
+                data-guide-title="Cuerpo grave"
+                data-guide-desc="Refuerza las frecuencias profundas (95 Hz) para conseguir una voz más firme tipo locutor."
+              >
+                <span class="knob-label">Cuerpo grave</span>
+                <div class="rotary" data-knob="bassBody" data-min="0" data-max="1" data-default="0.14">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-bassBody" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-bassBody"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-bassBody" class="knob-val">14 %</span>
+              </div>
+
+              <div
+                class="knob-unit"
+                data-guide-title="Compresión"
+                data-guide-desc="Control rápido de la intensidad de compresión vocal desde este laboratorio."
+              >
+                <span class="knob-label">Compresión</span>
+                <div class="rotary" data-knob="compLab" data-min="0" data-max="1" data-default="0.40">
+                  <svg class="rotary-svg" viewBox="0 0 84 84">
+                    <circle class="r-track" cx="42" cy="42" r="33" />
+                    <circle class="r-arc" id="arc-compLab" cx="42" cy="42" r="33" />
+                  </svg>
+                  <div class="r-dial" id="cap-compLab"><span class="r-needle"></span></div>
+                </div>
+                <span id="val-compLab" class="knob-val">40 %</span>
+              </div>
+            </div>
+
+            <div class="hairline"></div>
+
+            <div class="lab-card">
+              <div
+                class="switch-row"
+                data-guide-title="Modo Radio / Comms"
+                data-guide-desc="Recorta graves y agudos extremos para imitar una radio táctica o walkie-talkie."
+              >
+                <div>
+                  <span class="switch-label">Modo Radio / Comms</span>
+                  <p class="lab-sub">Filtro de banda estrecha estilo comunicación de radio</p>
+                </div>
+                <button id="btn-radio-toggle" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+              </div>
+            </div>
+
+            <div class="tip-banner">
+              <strong>Consejo rápido:</strong> Pulsa <b>Oír en A</b> a la izquierda para escuchar tu voz en tus auriculares mientras mueves el panel <b>Tono</b> o estos efectos.
+            </div>
+          </div>
+
+          <!-- TAB 3: ÍCONOS (4 Woodblock Ink Options with Red K Stamp) -->
+          <div class="tab-pane" id="panel-icons">
+            <div class="section-row-head">
+              <span class="section-title">Ícono de la aplicación</span>
+              <span class="section-hint">Se actualiza en ventana, bandeja y Escritorio</span>
+            </div>
+            <div id="icon-picker" class="icons-grid"></div>
           </div>
         </section>
 
-        <!-- COLUMN 2: EQ, EXPERIMENTAL LAB & K-ICONS RACK -->
-        <section class="module rack-center" aria-label="Ecualizador y Laboratorio">
-          <div class="rack-tabs" role="tablist">
-            <button type="button" class="rack-tab active" data-tab="eq" role="tab" aria-selected="true">EQ & LIMPIEZA</button>
-            <button type="button" class="rack-tab" data-tab="lab" role="tab" aria-selected="false">EXPERIMENTAL</button>
-            <button type="button" class="rack-tab" data-tab="icons" role="tab" aria-selected="false">ÍCONOS (K)</button>
+        <!-- RIGHT COLUMN: SALIDA -->
+        <section class="col col-right" aria-label="Salida y buses">
+          <div class="col-header">
+            <span class="col-title">Salida</span>
+            <span id="engine-live-label" class="live-status">En vivo</span>
           </div>
 
-          <!-- Tab 1: 3-Band EQ + Dynamics Toggles -->
-          <div class="tab-panel active" id="panel-eq">
-            <div class="section-caption">ECUALIZADOR DE 3 BANDAS (DOBLE CLIC = 0 dB)</div>
-            <div class="knobs-trio">
-              <div class="knob-cell">
-                <span class="knob-title">GRAVES</span>
-                <div class="rotary-wrap" data-knob="eqBass" data-min="-12" data-max="12" data-default="0">
-                  <svg class="rotary-svg" viewBox="0 0 84 84">
-                    <circle class="rotary-track" cx="42" cy="42" r="32" />
-                    <circle class="rotary-arc" id="arc-eqBass" cx="42" cy="42" r="32" />
-                  </svg>
-                  <div class="rotary-cap" id="cap-eqBass"><span class="rotary-pointer"></span></div>
-                </div>
-                <span id="val-eqBass" class="mono-readout">+0.0 dB</span>
-              </div>
+          <div class="output-readout-row">
+            <span id="zone-badge" class="level-pill zone-silent">Nivel bajo</span>
+            <button id="btn-reset-clip" type="button" class="clip-pill" hidden>Saturando ×</button>
+            <span id="db-readout" class="output-db">−96.0 dB</span>
+          </div>
 
-              <div class="knob-cell">
-                <span class="knob-title">MEDIOS</span>
-                <div class="rotary-wrap" data-knob="eqMid" data-min="-12" data-max="12" data-default="0">
-                  <svg class="rotary-svg" viewBox="0 0 84 84">
-                    <circle class="rotary-track" cx="42" cy="42" r="32" />
-                    <circle class="rotary-arc" id="arc-eqMid" cx="42" cy="42" r="32" />
-                  </svg>
-                  <div class="rotary-cap" id="cap-eqMid"><span class="rotary-pointer"></span></div>
-                </div>
-                <span id="val-eqMid" class="mono-readout">+0.0 dB</span>
-              </div>
-
-              <div class="knob-cell">
-                <span class="knob-title">AGUDOS</span>
-                <div class="rotary-wrap" data-knob="eqHigh" data-min="-12" data-max="12" data-default="0">
-                  <svg class="rotary-svg" viewBox="0 0 84 84">
-                    <circle class="rotary-track" cx="42" cy="42" r="32" />
-                    <circle class="rotary-arc" id="arc-eqHigh" cx="42" cy="42" r="32" />
-                  </svg>
-                  <div class="rotary-cap" id="cap-eqHigh"><span class="rotary-pointer"></span></div>
-                </div>
-                <span id="val-eqHigh" class="mono-readout">+0.0 dB</span>
+          <div
+            class="dual-bars"
+            data-guide-title="Comparador Entrada vs Salida"
+            data-guide-desc="Compara el volumen original de tu micrófono (Entrada) contra tu voz ya mejorada (Salida)."
+          >
+            <div class="h-bar-row">
+              <span class="h-bar-lbl">Entrada</span>
+              <div class="h-bar-track"><div id="lcd-in-fill" class="h-bar-fill"></div></div>
+            </div>
+            <div class="h-bar-row">
+              <span class="h-bar-lbl">Salida</span>
+              <div class="h-bar-track">
+                <div id="lcd-out-fill" class="h-bar-fill"></div>
+                <div id="lcd-peak-mark" class="h-bar-peak"></div>
               </div>
             </div>
-
-            <div class="divider-groove"></div>
-
-            <div class="section-caption">CONTROL DE RUIDO Y PROTECCIÓN</div>
-            <div class="clean-deck">
-              <div class="knob-cell compact-knob">
-                <span class="knob-title">UMBRAL GATE</span>
-                <div class="rotary-wrap sm" data-knob="gateThresh" data-min="-70" data-max="-18" data-default="-48">
-                  <svg class="rotary-svg" viewBox="0 0 84 84">
-                    <circle class="rotary-track" cx="42" cy="42" r="32" />
-                    <circle class="rotary-arc arc-amber" id="arc-gateThresh" cx="42" cy="42" r="32" />
-                  </svg>
-                  <div class="rotary-cap" id="cap-gateThresh"><span class="rotary-pointer"></span></div>
-                </div>
-                <span id="val-gateThresh" class="mono-readout">-48 dB</span>
-              </div>
-
-              <div class="switch-matrix">
-                <button id="btn-gate-toggle" type="button" class="rack-switch" aria-pressed="true">
-                  <span class="led-dot"></span>
-                  <span>NOISE GATE</span>
-                </button>
-                <button id="btn-limiter-toggle" type="button" class="rack-switch" aria-pressed="true">
-                  <span class="led-dot"></span>
-                  <span>LIMITADOR -0.5 dB</span>
-                </button>
-                <div class="status-plate">
-                  <span id="gate-status-text">GATE: CERRADO</span>
-                  <span id="gr-status-text">GR: 0.0 dB</span>
-                </div>
-              </div>
+            <div class="h-scale">
+              <span>−60</span><span>−36</span><span>−18</span><span>−6</span><span>0</span>
             </div>
           </div>
 
-          <!-- Tab 2: Experimental Voice Lab -->
-          <div class="tab-panel" id="panel-lab">
-            <div class="section-caption">PROCESAMIENTO EXPERIMENTAL DE VOZ</div>
-            <div class="knobs-trio">
-              <div class="knob-cell">
-                <span class="knob-title">TUBE DRIVE</span>
-                <div class="rotary-wrap" data-knob="drive" data-min="0" data-max="1" data-default="0.08">
-                  <svg class="rotary-svg" viewBox="0 0 84 84">
-                    <circle class="rotary-track" cx="42" cy="42" r="32" />
-                    <circle class="rotary-arc arc-orange" id="arc-drive" cx="42" cy="42" r="32" />
-                  </svg>
-                  <div class="rotary-cap" id="cap-drive"><span class="rotary-pointer"></span></div>
-                </div>
-                <span id="val-drive" class="mono-readout">8%</span>
-              </div>
-
-              <div class="knob-cell">
-                <span class="knob-title">SUB-GRAVE</span>
-                <div class="rotary-wrap" data-knob="bassBody" data-min="0" data-max="1" data-default="0.14">
-                  <svg class="rotary-svg" viewBox="0 0 84 84">
-                    <circle class="rotary-track" cx="42" cy="42" r="32" />
-                    <circle class="rotary-arc arc-brass" id="arc-bassBody" cx="42" cy="42" r="32" />
-                  </svg>
-                  <div class="rotary-cap" id="cap-bassBody"><span class="rotary-pointer"></span></div>
-                </div>
-                <span id="val-bassBody" class="mono-readout">14%</span>
-              </div>
-
-              <div class="knob-cell">
-                <span class="knob-title">COMPRESIÓN</span>
-                <div class="rotary-wrap" data-knob="compLab" data-min="0" data-max="1" data-default="0.40">
-                  <svg class="rotary-svg" viewBox="0 0 84 84">
-                    <circle class="rotary-track" cx="42" cy="42" r="32" />
-                    <circle class="rotary-arc" id="arc-compLab" cx="42" cy="42" r="32" />
-                  </svg>
-                  <div class="rotary-cap" id="cap-compLab"><span class="rotary-pointer"></span></div>
-                </div>
-                <span id="val-compLab" class="mono-readout">40%</span>
-              </div>
+          <div class="bus-devices">
+            <div
+              class="bus-row"
+              data-guide-title="Dispositivo Bus A (Monitor)"
+              data-guide-desc="Selecciona tus auriculares aquí. Cuando actives 'Oír en A', escucharás tu voz procesada por este dispositivo."
+            >
+              <span class="bus-circle">A</span>
+              <select id="sel-mon-out" class="studio-select" aria-label="Auriculares de monitoreo Bus A"></select>
             </div>
-
-            <div class="divider-groove"></div>
-
-            <div class="lab-footer">
-              <button id="btn-radio-toggle" type="button" class="rack-switch wide-switch" aria-pressed="false">
-                <span class="led-dot"></span>
-                <span>MODO RADIO / COMMS (FILTRO DE BANDA ESTRECHA)</span>
-              </button>
-              <p class="lab-note">
-                Cadena DSP en tiempo real sin bloqueos: HPF 80 Hz → Ganancia → Gate → Pad 2D + EQ 3 Bandas → Compresor → Tube Drive → Limitador.
-              </p>
+            <div
+              class="bus-row"
+              data-guide-title="Dispositivo Bus B (Korabus)"
+              data-guide-desc="Selecciona aquí tu cable virtual para enviar tu voz limpia y procesada hacia Discord, OBS o juegos."
+            >
+              <span class="bus-circle">B</span>
+              <select id="sel-main-out" class="studio-select" aria-label="Salida virtual Bus B Korabus"></select>
             </div>
           </div>
 
-          <!-- Tab 3: 5 K-Monogram Icons -->
-          <div class="tab-panel" id="panel-icons">
-            <div class="section-caption">SELECCIONA TU ÍCONO CON LA "K" DE KORA</div>
-            <div id="icon-picker" class="k-icons-list"></div>
-          </div>
-        </section>
-
-        <!-- COLUMN 3: MASTER LCD & BUS A / BUS B (KORABUS) -->
-        <section class="module master-section" aria-label="Master y Salidas">
-          <div class="module-head master-head">
-            <span class="ch-tag ch-tag-brass">OUT</span>
-            <div class="head-select-wrap">
-              <span class="head-kicker">MASTER · BUS A (MONITOR) & BUS B (KORABUS)</span>
-              <span id="master-subline" class="mono-dim">Motor listo</span>
-            </div>
-            <button id="btn-sound-panel" type="button" class="mini-text-btn" title="Abrir Panel de Sonido de Windows para verificar o renombrar tu salida virtual KoraBus">SONIDO</button>
-          </div>
-
-          <!-- Recessed Dark LCD Screen (Voicemeeter-inspired, modernized) -->
-          <div class="lcd-screen">
-            <div class="lcd-top">
-              <span id="zone-badge" class="lcd-zone zone-silent">SILENCIO</span>
-              <span id="db-readout" class="lcd-db">-96.0 dB</span>
-              <button id="btn-reset-clip" type="button" class="lcd-clip-btn" hidden>CLIP ✕</button>
-            </div>
-
-            <div class="lcd-meters">
-              <div class="lcd-bar-row">
-                <span class="lcd-ch">IN</span>
-                <div class="lcd-bar-track"><div id="lcd-in-fill" class="lcd-bar-fill in-fill"></div></div>
+          <div class="bus-faders-row">
+            <div class="bus-fader-col">
+              <div id="out-bus-a" class="bus-db">0.0<span>dB</span></div>
+              <div
+                class="v-fader bus-fader"
+                id="fader-bus-a"
+                data-min="-24"
+                data-max="12"
+                data-default="0"
+                data-guide-title="Volumen Monitor (Bus A)"
+                data-guide-desc="Ajusta qué tan fuerte te escuchas a ti mismo en tus auriculares sin afectar lo que oyen los demás."
+              >
+                <div class="v-fader-bar"><div id="fill-bus-a" class="v-fader-fill"></div></div>
+                <div id="thumb-bus-a" class="v-fader-thumb"></div>
               </div>
-              <div class="lcd-bar-row">
-                <span class="lcd-ch">OUT</span>
-                <div class="lcd-bar-track">
-                  <div id="lcd-out-fill" class="lcd-bar-fill out-fill"></div>
-                  <div id="lcd-peak-mark" class="lcd-peak-mark"></div>
-                </div>
+              <span class="bus-foot"><strong>Monitor</strong> Bus A</span>
+            </div>
+
+            <div class="bus-fader-col">
+              <div id="out-bus-b" class="bus-db">0.0<span>dB</span></div>
+              <div
+                class="v-fader bus-fader"
+                id="fader-bus-b"
+                data-min="-24"
+                data-max="12"
+                data-default="0"
+                data-guide-title="Volumen Korabus (Bus B)"
+                data-guide-desc="Controla el volumen final de tu voz que reciben Discord, juegos y reuniones."
+              >
+                <div class="v-fader-bar"><div id="fill-bus-b" class="v-fader-fill"></div></div>
+                <div id="thumb-bus-b" class="v-fader-thumb"></div>
               </div>
-            </div>
-
-            <div class="lcd-scale">
-              <span>-60</span><span>-36</span><span>-18 ÓPTIMO</span><span>-6</span><span>0 dB</span>
-            </div>
-          </div>
-
-          <!-- Output Device Selectors -->
-          <div class="bus-selectors">
-            <div class="bus-sel-row">
-              <span class="bus-pill pill-a">A</span>
-              <select id="sel-mon-out" class="console-select" aria-label="Salida Bus A Auriculares"></select>
-            </div>
-            <div class="bus-sel-row">
-              <span class="bus-pill pill-b">B</span>
-              <select id="sel-main-out" class="console-select" aria-label="Salida Bus B KoraBus Virtual"></select>
-            </div>
-          </div>
-
-          <!-- Dual Vertical Bus Faders (Bus A Monitor + Bus B KoraBus) -->
-          <div class="master-faders-deck">
-            <div class="fader-column bus-col">
-              <div id="out-bus-a" class="fader-db-med">0.0<span>dB</span></div>
-              <div class="v-fader-track short-fader" id="fader-bus-a" data-min="-24" data-max="12" data-default="0" title="Volumen de escucha (Bus A)">
-                <div class="v-fader-rail">
-                  <div id="fill-bus-a" class="v-fader-fill fill-brass"></div>
-                </div>
-                <div id="thumb-bus-a" class="v-fader-thumb"><span class="thumb-line"></span></div>
-              </div>
-              <span class="fader-caption">BUS A · MONITOR</span>
-            </div>
-
-            <div class="fader-column bus-col">
-              <div id="out-bus-b" class="fader-db-med">0.0<span>dB</span></div>
-              <div class="v-fader-track short-fader" id="fader-bus-b" data-min="-24" data-max="12" data-default="0" title="Volumen hacia Discord / Juegos (KoraBus B)">
-                <div class="v-fader-rail">
-                  <div id="fill-bus-b" class="v-fader-fill"></div>
-                </div>
-                <div id="thumb-bus-b" class="v-fader-thumb"><span class="thumb-line"></span></div>
-              </div>
-              <span class="fader-caption">BUS B · KORABUS</span>
+              <span class="bus-foot"><strong>Korabus</strong> Bus B</span>
             </div>
           </div>
         </section>
       </main>
+
+      <!-- Floating Interactive Guide Helper Bar (shown only when Guide Mode is ON) -->
+      <aside id="guide-bar" class="guide-bar" aria-live="polite" hidden>
+        <span class="guide-chip">Guía</span>
+        <strong id="guide-title">Modo Guía activo</strong>
+        <span id="guide-desc">Pasa el ratón por cualquier botón, perilla o barra para ver qué hace. Para escucharte al instante, pulsa «Oír en A».</span>
+      </aside>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

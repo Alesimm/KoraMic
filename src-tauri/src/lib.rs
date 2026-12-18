@@ -16,7 +16,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuil
 use audio::dsp::{AtomicDspParams, DspParams};
 use audio::engine::{list_devices, AudioEngine, DeviceList, MeterSnapshot};
 use settings::{
-    builtin_presets, load_or_init_settings, preset_by_id, save_settings, AppSettings, PresetDef,
+    apply_smart_device_defaults, builtin_presets, load_saved_settings_fast, preset_by_id,
+    save_settings, AppSettings, PresetDef,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -38,9 +39,18 @@ pub struct InitialStatePayload {
     pub app_version: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesReadyPayload {
+    pub devices: DeviceList,
+    pub settings: AppSettings,
+    pub status_message: String,
+}
+
 struct AppState {
     engine: AudioEngine,
     settings: Mutex<AppSettings>,
+    devices_cache: Mutex<DeviceList>,
     is_quitting: AtomicBool,
     tray_icon: Mutex<Option<TrayIcon>>,
     tray_mute_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
@@ -50,29 +60,24 @@ struct AppState {
 fn icon_catalog() -> Vec<IconOptionInfo> {
     vec![
         IconOptionInfo {
-            id: "kora-steel".to_string(),
-            name: "Kora Steel".to_string(),
-            subtitle: "Acero cepillado oscuro, K maquinada y marca naranja".to_string(),
+            id: "kora-ink-mic".to_string(),
+            name: "Kora Estudio".to_string(),
+            subtitle: "Grabado en tinta con micrófono clásico, ondas y sello K rojo".to_string(),
         },
         IconOptionInfo {
-            id: "kora-fader".to_string(),
-            name: "Kora Fader".to_string(),
-            subtitle: "K formada con fader físico de consola analógica".to_string(),
+            id: "kora-ink-wave".to_string(),
+            name: "Kora Resonancia".to_string(),
+            subtitle: "Arcos acústicos y ondas en tinta marfil con sello K rojo".to_string(),
         },
         IconOptionInfo {
-            id: "kora-brass".to_string(),
-            name: "Kora Brass".to_string(),
-            subtitle: "Carbón rústico con K en latón satinado de estudio".to_string(),
+            id: "kora-ink-crest".to_string(),
+            name: "Kora Creciente".to_string(),
+            subtitle: "Media luna sonora con barras vocales y sello K rojo".to_string(),
         },
         IconOptionInfo {
-            id: "kora-stencil".to_string(),
-            name: "Kora Stencil".to_string(),
-            subtitle: "K técnica tipo esténcil broadcast con corte bermellón".to_string(),
-        },
-        IconOptionInfo {
-            id: "kora-aperture".to_string(),
-            name: "Kora Slate".to_string(),
-            subtitle: "K geométrica arquitectónica en pizarra, marfil y cobre".to_string(),
+            id: "kora-ink-pulse".to_string(),
+            name: "Kora Pulso".to_string(),
+            subtitle: "Círculo Zen con pulso de voz y sello K rojo".to_string(),
         },
     ]
 }
@@ -126,9 +131,9 @@ fn show_or_recreate_main_window(app: &AppHandle) {
     }
 
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("KoraMic")
-        .inner_size(980.0, 568.0)
-        .min_inner_size(960.0, 556.0)
+        .title("Kora Mic")
+        .inner_size(984.0, 598.0)
+        .min_inner_size(960.0, 580.0)
         .resizable(false)
         .decorations(false)
         .center();
@@ -154,7 +159,8 @@ fn sync_tray_checks(state: &AppState) {
 
 #[tauri::command]
 fn get_initial_state(state: tauri::State<'_, AppState>) -> InitialStatePayload {
-    let devices = list_devices();
+    // Returns cached devices instantly so UI paints in < 50ms
+    let devices = state.devices_cache.lock().clone();
     let settings = state.settings.lock().clone();
     let meters = state.engine.get_meters();
     InitialStatePayload {
@@ -168,8 +174,10 @@ fn get_initial_state(state: tauri::State<'_, AppState>) -> InitialStatePayload {
 }
 
 #[tauri::command]
-fn refresh_devices() -> DeviceList {
-    list_devices()
+fn refresh_devices(state: tauri::State<'_, AppState>) -> DeviceList {
+    let devs = list_devices();
+    *state.devices_cache.lock() = devs.clone();
+    devs
 }
 
 #[tauri::command]
@@ -197,12 +205,13 @@ fn set_devices(
     )
 }
 
+/// Ultra-fast atomic update (zero disk I/O) for smooth 60 FPS knob/fader dragging.
 #[tauri::command]
-fn update_dsp(
+fn update_dsp_live(
     state: tauri::State<'_, AppState>,
     dsp: DspParams,
     active_preset: Option<String>,
-) -> Result<(), String> {
+) {
     state.engine.params.update(&dsp);
     {
         let mut s = state.settings.lock();
@@ -212,10 +221,28 @@ fn update_dsp(
         } else {
             s.active_preset = "custom".to_string();
         }
-        save_settings(&s)?;
     }
     sync_tray_checks(&state);
-    Ok(())
+}
+
+#[tauri::command]
+fn persist_settings(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let s = state.settings.lock().clone();
+    save_settings(&s)
+}
+
+#[tauri::command]
+fn update_preferences(
+    state: tauri::State<'_, AppState>,
+    theme: String,
+    guide_mode: bool,
+    close_to_tray: bool,
+) -> Result<(), String> {
+    let mut s = state.settings.lock();
+    s.theme = if theme == "dark" { "dark".to_string() } else { "light".to_string() };
+    s.guide_mode = guide_mode;
+    s.close_to_tray = close_to_tray;
+    save_settings(&s)
 }
 
 #[tauri::command]
@@ -291,6 +318,21 @@ fn minimize_to_tray(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn handle_close_action(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let to_tray = state.settings.lock().close_to_tray;
+    if to_tray {
+        if let Some(win) = app.get_webview_window("main") {
+            win.destroy().map_err(|e| format!("Error cerrando ventana: {e}"))?;
+        }
+    } else {
+        state.is_quitting.store(true, Ordering::SeqCst);
+        state.engine.stop();
+        app.exit(0);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn window_minimize(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         win.minimize().map_err(|e| format!("No se pudo minimizar: {e}"))?;
@@ -319,21 +361,18 @@ fn open_windows_sound_panel() -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let devices = list_devices();
-    let initial_settings = load_or_init_settings(&devices);
+    // Fast non-blocking load so window opens instantaneously
+    let (initial_settings, had_saved_file) = load_saved_settings_fast();
     let atomic_params = Arc::new(AtomicDspParams::from_params(&initial_settings.dsp));
     let engine = AudioEngine::new(atomic_params);
-
-    let _ = engine.start_routing(
-        Some(&initial_settings.input_device),
-        Some(&initial_settings.main_output_device),
-        Some(&initial_settings.monitor_output_device),
-        initial_settings.monitor_enabled,
-    );
 
     let state = AppState {
         engine,
         settings: Mutex::new(initial_settings.clone()),
+        devices_cache: Mutex::new(DeviceList {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        }),
         is_quitting: AtomicBool::new(false),
         tray_icon: Mutex::new(None),
         tray_mute_item: Mutex::new(None),
@@ -342,7 +381,6 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // Wake existing background instance instead of spawning duplicate tray icons
             show_or_recreate_main_window(app);
         }))
         .manage(state)
@@ -350,11 +388,14 @@ pub fn run() {
             get_initial_state,
             refresh_devices,
             set_devices,
-            update_dsp,
+            update_dsp_live,
+            persist_settings,
+            update_preferences,
             apply_preset,
             reset_clip,
             set_app_icon,
             minimize_to_tray,
+            handle_close_action,
             window_minimize,
             quit_app,
             open_windows_sound_panel,
@@ -362,11 +403,11 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            let open_item = MenuItem::with_id(&handle, "open", "Abrir Consola KoraMic", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(&handle, "open", "Abrir Kora Mic", true, None::<&str>)?;
             let mute_item = CheckMenuItem::with_id(
                 &handle,
                 "toggle_mute",
-                "Silenciar micrófono (MUTE)",
+                "Silenciar micrófono",
                 true,
                 initial_settings.dsp.muted,
                 None::<&str>,
@@ -374,19 +415,19 @@ pub fn run() {
             let mon_item = CheckMenuItem::with_id(
                 &handle,
                 "toggle_monitor",
-                "Escucharme (Bus A)",
+                "Oír en A (Auriculares)",
                 true,
                 initial_settings.monitor_enabled,
                 None::<&str>,
             )?;
             let sep = PredefinedMenuItem::separator(&handle)?;
-            let quit_item = MenuItem::with_id(&handle, "quit", "Salir de KoraMic", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(&handle, "quit", "Salir por completo", true, None::<&str>)?;
 
             let menu = Menu::with_items(&handle, &[&open_item, &mute_item, &mon_item, &sep, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("koramic-tray")
                 .menu(&menu)
-                .tooltip("KoraMic — Motor Rust activo")
+                .tooltip("Kora Mic — Activo en segundo plano")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
                     let state = app.state::<AppState>();
@@ -461,7 +502,44 @@ pub fn run() {
 
             apply_window_and_tray_icon(&handle, &initial_settings.icon_option);
 
-            // Emit 30 FPS meter snapshots ONLY while main WebviewWindow exists
+            // Async background audio startup so the UI opens immediately without blocking
+            let boot_app = handle.clone();
+            std::thread::spawn(move || {
+                let devs = list_devices();
+                let state = boot_app.state::<AppState>();
+                *state.devices_cache.lock() = devs.clone();
+
+                let cfg = {
+                    let mut s = state.settings.lock();
+                    if !had_saved_file || s.input_device == "default" {
+                        apply_smart_device_defaults(&mut s, &devs);
+                    }
+                    s.clone()
+                };
+
+                let status_message = state
+                    .engine
+                    .start_routing(
+                        Some(&cfg.input_device),
+                        Some(&cfg.main_output_device),
+                        Some(&cfg.monitor_output_device),
+                        cfg.monitor_enabled,
+                    )
+                    .unwrap_or_else(|e| e);
+
+                if let Some(win) = boot_app.get_webview_window("main") {
+                    let _ = win.emit(
+                        "devices-ready",
+                        DevicesReadyPayload {
+                            devices: devs,
+                            settings: cfg,
+                            status_message,
+                        },
+                    );
+                }
+            });
+
+            // 30 FPS meter broadcaster ONLY while UI window exists
             let meter_app = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(33));
