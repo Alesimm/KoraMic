@@ -1,0 +1,613 @@
+//! Real-time, allocation-free voice DSP chain for KoraMic.
+
+use std::f32::consts::PI;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use serde::{Deserialize, Serialize};
+
+/// Second-order IIR Biquad filter (Direct Form II Transposed).
+#[derive(Debug, Clone, Copy)]
+pub struct Biquad {
+    b0: f32,
+    b1: f32,
+    b2: f32,
+    a1: f32,
+    a2: f32,
+    z1: f32,
+    z2: f32,
+}
+
+impl Biquad {
+    pub fn identity() -> Self {
+        Self {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: f32) -> f32 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+
+    pub fn set_highpass(&mut self, sample_rate: f32, freq: f32, q: f32) {
+        let sr = sample_rate.max(8000.0);
+        let w0 = 2.0 * PI * (freq.clamp(20.0, sr * 0.45) / sr);
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let alpha = sin_w0 / (2.0 * q.max(0.1));
+        let a0 = 1.0 + alpha;
+        self.b0 = ((1.0 + cos_w0) * 0.5) / a0;
+        self.b1 = (-(1.0 + cos_w0)) / a0;
+        self.b2 = ((1.0 + cos_w0) * 0.5) / a0;
+        self.a1 = (-2.0 * cos_w0) / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+
+    pub fn set_bandpass(&mut self, sample_rate: f32, freq: f32, q: f32) {
+        let sr = sample_rate.max(8000.0);
+        let w0 = 2.0 * PI * (freq.clamp(40.0, sr * 0.45) / sr);
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let alpha = sin_w0 / (2.0 * q.max(0.1));
+        let a0 = 1.0 + alpha;
+        self.b0 = alpha / a0;
+        self.b1 = 0.0;
+        self.b2 = -alpha / a0;
+        self.a1 = (-2.0 * cos_w0) / a0;
+        self.a2 = (1.0 - alpha) / a0;
+    }
+
+    pub fn set_low_shelf(&mut self, sample_rate: f32, freq: f32, gain_db: f32) {
+        if gain_db.abs() < 0.01 {
+            self.b0 = 1.0;
+            self.b1 = 0.0;
+            self.b2 = 0.0;
+            self.a1 = 0.0;
+            self.a2 = 0.0;
+            return;
+        }
+        let sr = sample_rate.max(8000.0);
+        let a = 10.0_f32.powf(gain_db / 40.0);
+        let w0 = 2.0 * PI * (freq.clamp(20.0, sr * 0.45) / sr);
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * (sin_w0 / 2.0) * 2.0_f32.sqrt();
+        let a0 = (a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha;
+        self.b0 = (a * ((a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha)) / a0;
+        self.b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0)) / a0;
+        self.b2 = (a * ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha)) / a0;
+        self.a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cos_w0)) / a0;
+        self.a2 = ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha) / a0;
+    }
+
+    pub fn set_high_shelf(&mut self, sample_rate: f32, freq: f32, gain_db: f32) {
+        if gain_db.abs() < 0.01 {
+            self.b0 = 1.0;
+            self.b1 = 0.0;
+            self.b2 = 0.0;
+            self.a1 = 0.0;
+            self.a2 = 0.0;
+            return;
+        }
+        let sr = sample_rate.max(8000.0);
+        let a = 10.0_f32.powf(gain_db / 40.0);
+        let w0 = 2.0 * PI * (freq.clamp(100.0, sr * 0.45) / sr);
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let two_sqrt_a_alpha = 2.0 * a.sqrt() * (sin_w0 / 2.0) * 2.0_f32.sqrt();
+        let a0 = (a + 1.0) - (a - 1.0) * cos_w0 + two_sqrt_a_alpha;
+        self.b0 = (a * ((a + 1.0) + (a - 1.0) * cos_w0 + two_sqrt_a_alpha)) / a0;
+        self.b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0)) / a0;
+        self.b2 = (a * ((a + 1.0) + (a - 1.0) * cos_w0 - two_sqrt_a_alpha)) / a0;
+        self.a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cos_w0)) / a0;
+        self.a2 = ((a + 1.0) - (a - 1.0) * cos_w0 - two_sqrt_a_alpha) / a0;
+    }
+
+    pub fn set_peaking(&mut self, sample_rate: f32, freq: f32, q: f32, gain_db: f32) {
+        if gain_db.abs() < 0.01 {
+            self.b0 = 1.0;
+            self.b1 = 0.0;
+            self.b2 = 0.0;
+            self.a1 = 0.0;
+            self.a2 = 0.0;
+            return;
+        }
+        let sr = sample_rate.max(8000.0);
+        let a = 10.0_f32.powf(gain_db / 40.0);
+        let w0 = 2.0 * PI * (freq.clamp(40.0, sr * 0.45) / sr);
+        let cos_w0 = w0.cos();
+        let sin_w0 = w0.sin();
+        let alpha = sin_w0 / (2.0 * q.max(0.1));
+        let a0 = 1.0 + alpha / a;
+        self.b0 = (1.0 + alpha * a) / a0;
+        self.b1 = (-2.0 * cos_w0) / a0;
+        self.b2 = (1.0 - alpha * a) / a0;
+        self.a1 = (-2.0 * cos_w0) / a0;
+        self.a2 = (1.0 - alpha / a) / a0;
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DspParams {
+    pub muted: bool,
+    pub mono: bool,
+    pub low_cut: bool,
+    pub gain_db: f32,
+    pub gate_enabled: bool,
+    pub gate_threshold_db: f32,
+    pub tone_x: f32,
+    pub tone_y: f32,
+    pub comp_amount: f32,
+    pub drive_amount: f32,
+    pub bass_body: f32,
+    pub radio_mode: bool,
+    pub limiter_enabled: bool,
+}
+
+impl Default for DspParams {
+    fn default() -> Self {
+        // Default inspired by user's clean warm voice profile
+        Self {
+            muted: false,
+            mono: true,
+            low_cut: true,
+            gain_db: 0.0,
+            gate_enabled: true,
+            gate_threshold_db: -48.0,
+            tone_x: -0.28,
+            tone_y: 0.22,
+            comp_amount: 0.35,
+            drive_amount: 0.08,
+            bass_body: 0.12,
+            radio_mode: false,
+            limiter_enabled: true,
+        }
+    }
+}
+
+/// Lock-free atomic parameter store read by the real-time audio thread.
+pub struct AtomicDspParams {
+    pub muted: AtomicBool,
+    pub mono: AtomicBool,
+    pub low_cut: AtomicBool,
+    pub gain_db: AtomicU32,
+    pub gate_enabled: AtomicBool,
+    pub gate_threshold_db: AtomicU32,
+    pub tone_x: AtomicU32,
+    pub tone_y: AtomicU32,
+    pub comp_amount: AtomicU32,
+    pub drive_amount: AtomicU32,
+    pub bass_body: AtomicU32,
+    pub radio_mode: AtomicBool,
+    pub limiter_enabled: AtomicBool,
+}
+
+impl AtomicDspParams {
+    pub fn from_params(p: &DspParams) -> Self {
+        Self {
+            muted: AtomicBool::new(p.muted),
+            mono: AtomicBool::new(p.mono),
+            low_cut: AtomicBool::new(p.low_cut),
+            gain_db: AtomicU32::new(p.gain_db.to_bits()),
+            gate_enabled: AtomicBool::new(p.gate_enabled),
+            gate_threshold_db: AtomicU32::new(p.gate_threshold_db.to_bits()),
+            tone_x: AtomicU32::new(p.tone_x.to_bits()),
+            tone_y: AtomicU32::new(p.tone_y.to_bits()),
+            comp_amount: AtomicU32::new(p.comp_amount.to_bits()),
+            drive_amount: AtomicU32::new(p.drive_amount.to_bits()),
+            bass_body: AtomicU32::new(p.bass_body.to_bits()),
+            radio_mode: AtomicBool::new(p.radio_mode),
+            limiter_enabled: AtomicBool::new(p.limiter_enabled),
+        }
+    }
+
+    pub fn update(&self, p: &DspParams) {
+        self.muted.store(p.muted, Ordering::Relaxed);
+        self.mono.store(p.mono, Ordering::Relaxed);
+        self.low_cut.store(p.low_cut, Ordering::Relaxed);
+        self.gain_db.store(p.gain_db.clamp(-24.0, 24.0).to_bits(), Ordering::Relaxed);
+        self.gate_enabled.store(p.gate_enabled, Ordering::Relaxed);
+        self.gate_threshold_db.store(p.gate_threshold_db.clamp(-70.0, -18.0).to_bits(), Ordering::Relaxed);
+        self.tone_x.store(p.tone_x.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.tone_y.store(p.tone_y.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.comp_amount.store(p.comp_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.drive_amount.store(p.drive_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.bass_body.store(p.bass_body.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.radio_mode.store(p.radio_mode, Ordering::Relaxed);
+        self.limiter_enabled.store(p.limiter_enabled, Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self) -> DspParams {
+        DspParams {
+            muted: self.muted.load(Ordering::Relaxed),
+            mono: self.mono.load(Ordering::Relaxed),
+            low_cut: self.low_cut.load(Ordering::Relaxed),
+            gain_db: f32::from_bits(self.gain_db.load(Ordering::Relaxed)),
+            gate_enabled: self.gate_enabled.load(Ordering::Relaxed),
+            gate_threshold_db: f32::from_bits(self.gate_threshold_db.load(Ordering::Relaxed)),
+            tone_x: f32::from_bits(self.tone_x.load(Ordering::Relaxed)),
+            tone_y: f32::from_bits(self.tone_y.load(Ordering::Relaxed)),
+            comp_amount: f32::from_bits(self.comp_amount.load(Ordering::Relaxed)),
+            drive_amount: f32::from_bits(self.drive_amount.load(Ordering::Relaxed)),
+            bass_body: f32::from_bits(self.bass_body.load(Ordering::Relaxed)),
+            radio_mode: self.radio_mode.load(Ordering::Relaxed),
+            limiter_enabled: self.limiter_enabled.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BlockMetrics {
+    pub input_rms: f32,
+    pub output_rms: f32,
+    pub output_peak: f32,
+    pub gain_reduction_db: f32,
+    pub gate_open: bool,
+    pub clipped: bool,
+}
+
+#[inline]
+pub fn db_to_linear(db: f32) -> f32 {
+    10.0_f32.powf(db / 20.0)
+}
+
+#[inline]
+pub fn linear_to_db(lin: f32) -> f32 {
+    if lin <= 1e-6 {
+        -96.0
+    } else {
+        (20.0 * lin.log10()).clamp(-96.0, 12.0)
+    }
+}
+
+/// Real-time stereo voice processor owned exclusively by the audio capture callback.
+pub struct VoiceProcessor {
+    sample_rate: f32,
+    smooth_gain: f32,
+    gate_env: f32,
+    gate_gain: f32,
+    gate_open: bool,
+    comp_env: f32,
+    // Filters for Left/Right channels (index 0 = L, 1 = R)
+    hpf: [Biquad; 2],
+    low_shelf: [Biquad; 2],
+    presence: [Biquad; 2],
+    high_shelf: [Biquad; 2],
+    sub_body: [Biquad; 2],
+    radio_bp: [Biquad; 2],
+    // Cached filter settings so coefficients update only when params change
+    last_tone_x: f32,
+    last_tone_y: f32,
+    last_bass_body: f32,
+}
+
+impl VoiceProcessor {
+    pub fn new(sample_rate: f32) -> Self {
+        let sr = sample_rate.max(8000.0);
+        let mut proc = Self {
+            sample_rate: sr,
+            smooth_gain: 1.0,
+            gate_env: 0.0,
+            gate_gain: 1.0,
+            gate_open: true,
+            comp_env: 0.0,
+            hpf: [Biquad::identity(); 2],
+            low_shelf: [Biquad::identity(); 2],
+            presence: [Biquad::identity(); 2],
+            high_shelf: [Biquad::identity(); 2],
+            sub_body: [Biquad::identity(); 2],
+            radio_bp: [Biquad::identity(); 2],
+            last_tone_x: f32::NAN,
+            last_tone_y: f32::NAN,
+            last_bass_body: f32::NAN,
+        };
+        for ch in 0..2 {
+            proc.hpf[ch].set_highpass(sr, 80.0, 0.707);
+            proc.radio_bp[ch].set_bandpass(sr, 1250.0, 0.95);
+        }
+        proc.update_tone_filters(0.0, 0.0, 0.0);
+        proc
+    }
+
+    fn update_tone_filters(&mut self, tone_x: f32, tone_y: f32, bass_body: f32) {
+        if (tone_x - self.last_tone_x).abs() > 0.001 || (tone_y - self.last_tone_y).abs() > 0.001 {
+            // tone_x: -1 (warm/dark) .. +1 (bright/airy)
+            // tone_y: -1 (relaxed/smooth) .. +1 (forward/present)
+            let low_db = (-tone_x * 4.5) + (tone_y * 1.5);
+            let pres_db = tone_y * 5.0;
+            let high_db = (tone_x * 5.5) + (tone_y * 1.5);
+
+            for ch in 0..2 {
+                self.low_shelf[ch].set_low_shelf(self.sample_rate, 145.0, low_db);
+                self.presence[ch].set_peaking(self.sample_rate, 2400.0, 1.1, pres_db);
+                self.high_shelf[ch].set_high_shelf(self.sample_rate, 7500.0, high_db);
+            }
+            self.last_tone_x = tone_x;
+            self.last_tone_y = tone_y;
+        }
+
+        if (bass_body - self.last_bass_body).abs() > 0.001 {
+            let sub_db = bass_body.clamp(0.0, 1.0) * 6.5;
+            for ch in 0..2 {
+                self.sub_body[ch].set_low_shelf(self.sample_rate, 95.0, sub_db);
+            }
+            self.last_bass_body = bass_body;
+        }
+    }
+
+    /// Process interleaved stereo samples in-place.
+    pub fn process_stereo_block(&mut self, samples: &mut [f32], params: &DspParams) -> BlockMetrics {
+        self.update_tone_filters(params.tone_x, params.tone_y, params.bass_body);
+
+        let target_gain = if params.muted { 0.0 } else { db_to_linear(params.gain_db) };
+        let gain_coeff = 1.0 - (-1.0 / (0.006 * self.sample_rate)).exp();
+
+        let gate_open_thresh = db_to_linear(params.gate_threshold_db);
+        let gate_close_thresh = db_to_linear(params.gate_threshold_db - 4.0);
+        let gate_env_att = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
+        let gate_env_rel = 1.0 - (-1.0 / (0.120 * self.sample_rate)).exp();
+        let gate_gain_att = 1.0 - (-1.0 / (0.004 * self.sample_rate)).exp();
+        let gate_gain_rel = 1.0 - (-1.0 / (0.090 * self.sample_rate)).exp();
+
+        let comp_amt = params.comp_amount.clamp(0.0, 1.0);
+        let comp_thresh_db = -8.0 - comp_amt * 20.0; // -8 dB to -28 dB
+        let comp_ratio = 1.0 + comp_amt * 3.5;      // 1:1 to 4.5:1
+        let comp_makeup = db_to_linear(comp_amt * 4.5);
+        let comp_att = 1.0 - (-1.0 / (0.008 * self.sample_rate)).exp();
+        let comp_rel = 1.0 - (-1.0 / (0.095 * self.sample_rate)).exp();
+
+        let drive = params.drive_amount.clamp(0.0, 1.0);
+
+        let mut in_sq_sum = 0.0_f32;
+        let mut out_sq_sum = 0.0_f32;
+        let mut out_peak = 0.0_f32;
+        let mut clipped = false;
+        let mut max_gr_db = 0.0_f32;
+
+        let frames = samples.len() / 2;
+        for frame in 0..frames {
+            let idx = frame * 2;
+            let raw_l = samples[idx];
+            let raw_r = samples[idx + 1];
+
+            let mono_in = 0.5 * (raw_l + raw_r);
+            in_sq_sum += mono_in * mono_in;
+
+            let (mut l, mut r) = if params.mono {
+                (mono_in, mono_in)
+            } else {
+                (raw_l, raw_r)
+            };
+
+            // 1. High-pass anti-rumble filter (80 Hz)
+            if params.low_cut {
+                l = self.hpf[0].process(l);
+                r = self.hpf[1].process(r);
+            }
+
+            // 2. Main gain (smoothed)
+            self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
+            l *= self.smooth_gain;
+            r *= self.smooth_gain;
+
+            // 3. Noise gate with hysteresis
+            let abs_level = l.abs().max(r.abs());
+            let env_c = if abs_level > self.gate_env { gate_env_att } else { gate_env_rel };
+            self.gate_env += (abs_level - self.gate_env) * env_c;
+
+            if params.gate_enabled && !params.muted {
+                if self.gate_open {
+                    if self.gate_env < gate_close_thresh {
+                        self.gate_open = false;
+                    }
+                } else if self.gate_env > gate_open_thresh {
+                    self.gate_open = true;
+                }
+                let target_g = if self.gate_open { 1.0 } else { 0.04 };
+                let g_c = if target_g > self.gate_gain { gate_gain_att } else { gate_gain_rel };
+                self.gate_gain += (target_g - self.gate_gain) * g_c;
+                l *= self.gate_gain;
+                r *= self.gate_gain;
+            } else {
+                self.gate_open = !params.muted;
+                self.gate_gain = 1.0;
+            }
+
+            // 4. Tone / Color 2D EQ + Sub-bass body
+            l = self.low_shelf[0].process(l);
+            l = self.presence[0].process(l);
+            l = self.high_shelf[0].process(l);
+            l = self.sub_body[0].process(l);
+
+            if params.mono {
+                r = l;
+            } else {
+                r = self.low_shelf[1].process(r);
+                r = self.presence[1].process(r);
+                r = self.high_shelf[1].process(r);
+                r = self.sub_body[1].process(r);
+            }
+
+            // 5. Vocal compressor
+            if comp_amt > 0.01 {
+                let comp_in = l.abs().max(r.abs());
+                let c_coeff = if comp_in > self.comp_env { comp_att } else { comp_rel };
+                self.comp_env += (comp_in - self.comp_env) * c_coeff;
+                let env_db = linear_to_db(self.comp_env);
+                let mut gr_db = 0.0_f32;
+                if env_db > comp_thresh_db {
+                    let over = env_db - comp_thresh_db;
+                    let compressed_over = over / comp_ratio;
+                    gr_db = over - compressed_over;
+                }
+                max_gr_db = max_gr_db.max(gr_db);
+                let comp_gain = db_to_linear(-gr_db) * comp_makeup;
+                l *= comp_gain;
+                r *= comp_gain;
+            }
+
+            // 6. Experimental: Warm tube drive (soft asymmetric saturation)
+            if drive > 0.01 {
+                let k = 1.0 + drive * 4.5;
+                let norm = k.tanh();
+                l = (l * k + 0.06 * drive * l * l).tanh() / norm;
+                r = if params.mono {
+                    l
+                } else {
+                    (r * k + 0.06 * drive * r * r).tanh() / norm
+                };
+            }
+
+            // 7. Experimental: Radio / Comms bandpass mode
+            if params.radio_mode {
+                l = self.radio_bp[0].process(l) * 1.45;
+                r = if params.mono { l } else { self.radio_bp[1].process(r) * 1.45 };
+            }
+
+            // 8. Anti-clipping limiter (-0.5 dBFS ceiling = 0.944)
+            let pre_peak = l.abs().max(r.abs());
+            if pre_peak > 0.89 {
+                clipped = true;
+            }
+            if params.limiter_enabled {
+                let ceiling = 0.944_f32;
+                if l.abs() > ceiling {
+                    l = l.signum() * (ceiling + (1.0 - ceiling) * ((l.abs() - ceiling) / 2.0).tanh())
+                        .min(0.96);
+                }
+                if r.abs() > ceiling {
+                    r = r.signum() * (ceiling + (1.0 - ceiling) * ((r.abs() - ceiling) / 2.0).tanh())
+                        .min(0.96);
+                }
+            }
+
+            samples[idx] = l;
+            samples[idx + 1] = r;
+
+            let post_abs = l.abs().max(r.abs());
+            out_peak = out_peak.max(post_abs);
+            out_sq_sum += 0.5 * (l * l + r * r);
+        }
+
+        let n = frames.max(1) as f32;
+        BlockMetrics {
+            input_rms: (in_sq_sum / n).sqrt(),
+            output_rms: (out_sq_sum / n).sqrt(),
+            output_peak: out_peak,
+            gain_reduction_db: max_gr_db,
+            gate_open: self.gate_open,
+            clipped,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mute_produces_exact_silence() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let params = DspParams {
+            muted: true,
+            ..Default::default()
+        };
+        let mut buf = vec![0.45_f32; 2048];
+        // Process two blocks so gain smoother settles to 0
+        proc.process_stereo_block(&mut buf, &params);
+        let mut buf2 = vec![0.45_f32; 2048];
+        let m = proc.process_stereo_block(&mut buf2, &params);
+        assert!(m.output_peak < 1e-4, "Expected silence, got peak {}", m.output_peak);
+    }
+
+    #[test]
+    fn limiter_prevents_clipping_above_zero_dbfs() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let params = DspParams {
+            muted: false,
+            low_cut: false,
+            gate_enabled: false,
+            comp_amount: 0.0,
+            drive_amount: 0.0,
+            bass_body: 0.0,
+            tone_x: 0.0,
+            tone_y: 0.0,
+            gain_db: 18.0,
+            limiter_enabled: true,
+            ..Default::default()
+        };
+        let mut buf = vec![0.5_f32; 4096];
+        let m = proc.process_stereo_block(&mut buf, &params);
+        assert!(m.output_peak <= 0.96, "Limiter exceeded ceiling: {}", m.output_peak);
+        assert!(m.clipped, "Expected pre-limiter clip indicator to trigger");
+    }
+
+    #[test]
+    fn noise_gate_attenuates_quiet_noise_and_passes_voice() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let params = DspParams {
+            muted: false,
+            mono: true,
+            low_cut: false,
+            gain_db: 0.0,
+            gate_enabled: true,
+            gate_threshold_db: -35.0,
+            tone_x: 0.0,
+            tone_y: 0.0,
+            comp_amount: 0.0,
+            drive_amount: 0.0,
+            bass_body: 0.0,
+            radio_mode: false,
+            limiter_enabled: true,
+        };
+
+        // Feed very quiet noise (-60 dBFS ~= 0.001): warmup release then measure closed state
+        let mut quiet_warmup = vec![0.001_f32; 32768];
+        proc.process_stereo_block(&mut quiet_warmup, &params);
+        let mut quiet = vec![0.001_f32; 4096];
+        let m_quiet = proc.process_stereo_block(&mut quiet, &params);
+        assert!(!m_quiet.gate_open, "Gate should close on -60 dBFS noise");
+        assert!(m_quiet.output_rms < 0.0001, "Noise was not attenuated: {}", m_quiet.output_rms);
+
+        // Feed speech-level signal (-16 dBFS ~= 0.158)
+        let mut loud = vec![0.158_f32; 4096];
+        let m_loud = proc.process_stereo_block(&mut loud, &params);
+        assert!(m_loud.gate_open, "Gate should open on -16 dBFS voice");
+        assert!(m_loud.output_rms > 0.10, "Voice was attenuated unexpectedly: {}", m_loud.output_rms);
+    }
+
+    #[test]
+    fn tone_pad_sweep_is_numerically_stable() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let mut buf = vec![0.0_f32; 1024];
+        for i in 0..512 {
+            let s = (2.0 * PI * 220.0 * (i as f32) / 48000.0).sin() * 0.25;
+            buf[i * 2] = s;
+            buf[i * 2 + 1] = s;
+        }
+        for tx in [-1.0_f32, -0.5, 0.0, 0.5, 1.0] {
+            for ty in [-1.0_f32, 0.0, 1.0] {
+                let params = DspParams {
+                    tone_x: tx,
+                    tone_y: ty,
+                    bass_body: 0.5,
+                    drive_amount: 0.4,
+                    ..Default::default()
+                };
+                let mut block = buf.clone();
+                let m = proc.process_stereo_block(&mut block, &params);
+                assert!(m.output_rms.is_finite(), "Non-finite output at ({tx}, {ty})");
+                assert!(block.iter().all(|v| v.is_finite()), "NaN/Inf sample at ({tx}, {ty})");
+            }
+        }
+    }
+}

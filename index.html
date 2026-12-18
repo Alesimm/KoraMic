@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KoraMic</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <img id="brand-icon" class="brand-icon" src="/icons/option-1-kora-pulse.png" alt="KoraMic" />
+          <div>
+            <h1 class="brand-title">KoraMic</h1>
+            <p id="engine-status" class="brand-status">Conectando motor...</p>
+          </div>
+        </div>
+        <button id="btn-tray" type="button" class="pill-btn" title="Cierra la interfaz gráfica y deja solo el motor Rust en segundo plano">
+          Modo Ligero
+        </button>
+      </header>
+
+      <!-- Medidor Principal por Colores + Estado Textual -->
+      <section class="card meter-card" aria-label="Medidor de nivel de voz">
+        <div class="meter-header">
+          <span class="meter-label">Nivel de Voz</span>
+          <div class="meter-badges">
+            <span id="zone-badge" class="zone-badge zone-silent">Silencio</span>
+            <span id="db-readout" class="db-readout">-96.0 dB</span>
+            <button id="btn-reset-clip" type="button" class="clip-reset" hidden>¡Saturando! Limpiar</button>
+          </div>
+        </div>
+
+        <div class="meter-track" role="meter" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" aria-label="Nivel de salida en decibelios">
+          <div id="meter-fill" class="meter-fill"></div>
+          <div id="meter-peak" class="meter-peak"></div>
+        </div>
+
+        <div class="meter-scale" aria-hidden="true">
+          <span>-60</span>
+          <span>-40</span>
+          <span>-28 Óptimo</span>
+          <span>-6 Fuerte</span>
+          <span>0 dB</span>
+        </div>
+
+        <div class="meter-substats">
+          <span id="gate-pill" class="sub-pill">Gate: Cerrado</span>
+          <span id="gr-pill" class="sub-pill">Compresión: 0.0 dB</span>
+        </div>
+      </section>
+
+      <!-- Tira de Presets en 1 Clic -->
+      <section class="presets-strip" aria-label="Perfiles rápidos">
+        <div id="presets-container" class="presets-grid"></div>
+      </section>
+
+      <!-- Controles Principales -->
+      <section class="card primary-controls" aria-label="Controles esenciales del micrófono">
+        <div class="quick-actions">
+          <button id="btn-mute" type="button" class="action-btn" aria-pressed="false">
+            <span class="action-dot"></span>
+            <span>Silenciar</span>
+          </button>
+          <button id="btn-monitor" type="button" class="action-btn" aria-pressed="false">
+            <span class="action-dot"></span>
+            <span>Escucharme</span>
+          </button>
+          <button id="btn-mono" type="button" class="action-btn" aria-pressed="true">
+            <span class="action-dot"></span>
+            <span>Mono</span>
+          </button>
+        </div>
+
+        <div class="gain-block">
+          <div class="control-row-head">
+            <label for="slider-gain">Ganancia Principal</label>
+            <output id="out-gain" for="slider-gain">0.0 dB</output>
+          </div>
+          <input id="slider-gain" type="range" min="-24" max="24" step="0.1" value="0" title="Doble clic para restablecer a 0 dB" />
+        </div>
+
+        <!-- Pad Visual 2D de Color y Tono -->
+        <div class="tone-block">
+          <div class="control-row-head">
+            <span>Color y Tono de Voz</span>
+            <span id="tone-readout" class="muted-val">Cálido -0.28 · Presencia +0.22</span>
+          </div>
+          <div id="tone-pad" class="tone-pad" tabindex="0" role="slider" aria-label="Pad 2D de color y tono de voz (doble clic para centrar)">
+            <span class="pad-axis pad-top">Presencia</span>
+            <span class="pad-axis pad-bottom">Suave</span>
+            <span class="pad-axis pad-left">Cálido</span>
+            <span class="pad-axis pad-right">Brillante</span>
+            <div class="pad-crosshair-x"></div>
+            <div class="pad-crosshair-y"></div>
+            <div id="tone-knob" class="pad-knob"></div>
+          </div>
+        </div>
+
+        <!-- Dispositivos -->
+        <div class="devices-block">
+          <div class="devices-head">
+            <span>Conexiones de Audio</span>
+            <button id="btn-refresh-dev" type="button" class="ghost-btn">Actualizar</button>
+          </div>
+          <div class="select-field">
+            <label for="sel-input">Micrófono</label>
+            <select id="sel-input" class="kora-select"></select>
+          </div>
+          <div class="select-field">
+            <label for="sel-main-out">Salida para Apps (Discord / Juegos)</label>
+            <select id="sel-main-out" class="kora-select"></select>
+          </div>
+          <div class="select-field">
+            <label for="sel-mon-out">Auriculares de Monitoreo</label>
+            <select id="sel-mon-out" class="kora-select"></select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Paneles Desplegables Secundarios -->
+      <section class="accordion" aria-label="Ajustes avanzados y experimentales">
+        <details>
+          <summary>Limpieza y Control Dinámico</summary>
+          <div class="details-body">
+            <label class="toggle-row">
+              <span>Noise Gate (silencia ruido de fondo al callar)</span>
+              <input id="chk-gate" type="checkbox" checked />
+            </label>
+            <div class="slider-row">
+              <div class="control-row-head">
+                <label for="slider-gate">Umbral del Gate</label>
+                <output id="out-gate" for="slider-gate">-48 dB</output>
+              </div>
+              <input id="slider-gate" type="range" min="-70" max="-18" step="1" value="-48" />
+            </div>
+
+            <div class="slider-row">
+              <div class="control-row-head">
+                <label for="slider-comp">Compresor / Nivelador Vocal</label>
+                <output id="out-comp" for="slider-comp">35%</output>
+              </div>
+              <input id="slider-comp" type="range" min="0" max="1" step="0.01" value="0.35" />
+            </div>
+
+            <label class="toggle-row">
+              <span>Filtro Anti-Retumbo (80 Hz)</span>
+              <input id="chk-lowcut" type="checkbox" checked />
+            </label>
+
+            <label class="toggle-row">
+              <span>Limitador Anti-Saturación (-0.5 dBFS)</span>
+              <input id="chk-limiter" type="checkbox" checked />
+            </label>
+          </div>
+        </details>
+
+        <details>
+          <summary>Laboratorio Experimental de Voz</summary>
+          <div class="details-body">
+            <div class="slider-row">
+              <div class="control-row-head">
+                <label for="slider-drive">Calidez Armónica (Tube Drive)</label>
+                <output id="out-drive" for="slider-drive">8%</output>
+              </div>
+              <input id="slider-drive" type="range" min="0" max="1" step="0.01" value="0.08" />
+            </div>
+
+            <div class="slider-row">
+              <div class="control-row-head">
+                <label for="slider-bass">Cuerpo Sub-Grave (95 Hz)</label>
+                <output id="out-bass" for="slider-bass">14%</output>
+              </div>
+              <input id="slider-bass" type="range" min="0" max="1" step="0.01" value="0.14" />
+            </div>
+
+            <label class="toggle-row">
+              <span>Modo Radio / Comms (banda estrecha)</span>
+              <input id="chk-radio" type="checkbox" />
+            </label>
+          </div>
+        </details>
+
+        <details>
+          <summary>Ícono de KoraMic y Migración</summary>
+          <div class="details-body">
+            <p class="hint-text">Elige el diseño de ícono para la ventana, bandeja y acceso directo:</p>
+            <div id="icon-picker" class="icon-grid"></div>
+            <div class="migration-box">
+              <strong>Modo Solo Rust activo al cerrar:</strong>
+              <span>Al pulsar "Modo Ligero" o cerrar la ventana (X), la interfaz web se destruye por completo y solo queda el motor Rust en tu bandeja del sistema.</span>
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
