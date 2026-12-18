@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="slateBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1B2232"/>
+      <stop offset="100%" stop-color="#0E121B"/>
+    </linearGradient>
+  </defs>
+  <rect x="44" y="44" width="936" height="936" rx="212" fill="url(#slateBg)" stroke="#2E384D" stroke-width="10"/>
+  <!-- Architectural grid hairline -->
+  <rect x="116" y="116" width="792" height="792" rx="146" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="4"/>
+  <!-- Precision geometric K vertical pillar -->
+  <rect x="262" y="232" width="108" height="560" rx="28" fill="#F5F4F0"/>
+  <!-- Upper & lower architectural diagonals -->
+  <path d="M 432 512 L 692 246 C 712 226 746 240 746 268 L 746 346 C 746 360 740 374 730 384 L 580 512 L 730 640 C 740 650 746 664 746 678 L 746 756 C 746 784 712 798 692 778 L 432 512 Z" fill="#F5F4F0"/>
+  <!-- Subtle warm copper acoustic accent strip -->
+  <rect x="262" y="676" width="108" height="116" rx="24" fill="#E07A5F"/>
+</svg>

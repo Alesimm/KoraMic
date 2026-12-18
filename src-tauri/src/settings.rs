@@ -37,7 +37,7 @@ impl Default for AppSettings {
             monitor_output_device: "default".to_string(),
             monitor_enabled: false,
             active_preset: "my-voice".to_string(),
-            icon_option: "option-1-kora-pulse".to_string(),
+            icon_option: "hw-dial".to_string(),
             dsp: preset_by_id("my-voice")
                 .map(|p| p.dsp)
                 .unwrap_or_default(),
@@ -162,7 +162,12 @@ fn config_path() -> Option<PathBuf> {
 pub fn load_or_init_settings(devices: &DeviceList) -> AppSettings {
     if let Some(path) = config_path() {
         if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(parsed) = serde_json::from_str::<AppSettings>(&raw) {
+            if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
+                let valid_icons = ["hw-dial", "monolith-grille", "swiss-signal", "kora-aperture"];
+                if !valid_icons.contains(&parsed.icon_option.as_str()) {
+                    parsed.icon_option = "hw-dial".to_string();
+                    let _ = save_settings(&parsed);
+                }
                 return parsed;
             }
         }

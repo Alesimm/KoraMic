@@ -1,6 +1,6 @@
 [package]
 name = "koramic"
-version = "0.1.0"
+version = "0.1.1"
 description = "KoraMic — Ultra-lightweight Rust + Tauri v2 voice & microphone processor"
 authors = ["Alexander (Alesimm)"]
 license = "MIT"
@@ -21,6 +21,9 @@ cpal = "0.15"
 ringbuf = "0.4"
 parking_lot = "0.12"
 directories = "5"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
 
 [profile.release]
 panic = "abort"

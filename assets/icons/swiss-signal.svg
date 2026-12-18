@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="squircleClip">
+      <rect x="44" y="44" width="936" height="936" rx="212"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#squircleClip)">
+    <!-- Top bone-white meter face -->
+    <rect x="44" y="44" width="936" height="596" fill="#F4F2EC"/>
+    <!-- Bottom matte carbon chassis -->
+    <rect x="44" y="640" width="936" height="340" fill="#141519"/>
+    <!-- Meter arc -->
+    <path d="M 216 408 A 375 375 0 0 1 808 408" fill="none" stroke="#181A1F" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 678 294 A 375 375 0 0 1 808 408" fill="none" stroke="#E5383B" stroke-width="16" stroke-linecap="round"/>
+    <rect x="506" y="196" width="12" height="54" rx="4" fill="#181A1F" transform="rotate(-52 512 690)"/>
+<rect x="508" y="196" width="8" height="34" rx="4" fill="#181A1F" transform="rotate(-39 512 690)"/>
+<rect x="506" y="196" width="12" height="54" rx="4" fill="#181A1F" transform="rotate(-26 512 690)"/>
+<rect x="508" y="196" width="8" height="34" rx="4" fill="#181A1F" transform="rotate(-13 512 690)"/>
+<rect x="506" y="196" width="12" height="54" rx="4" fill="#181A1F" transform="rotate(0 512 690)"/>
+<rect x="508" y="196" width="8" height="34" rx="4" fill="#181A1F" transform="rotate(13 512 690)"/>
+<rect x="506" y="196" width="12" height="54" rx="4" fill="#E5383B" transform="rotate(26 512 690)"/>
+<rect x="508" y="196" width="8" height="34" rx="4" fill="#E5383B" transform="rotate(39 512 690)"/>
+<rect x="506" y="196" width="12" height="54" rx="4" fill="#E5383B" transform="rotate(52 512 690)"/>
+
+    <!-- Analog VU Needle -->
+    <line x1="512" y1="686" x2="664" y2="254" stroke="#E5383B" stroke-width="18" stroke-linecap="round"/>
+    <!-- Pivot cap -->
+    <circle cx="512" cy="686" r="56" fill="#23262E" stroke="#3B404D" stroke-width="8"/>
+    <circle cx="512" cy="686" r="18" fill="#F4F2EC"/>
+    <!-- Minimalist bottom Swiss bars -->
+    <rect x="150" y="792" width="136" height="22" rx="11" fill="#F4F2EC" opacity="0.85"/>
+    <rect x="738" y="792" width="136" height="22" rx="11" fill="#E5383B"/>
+  </g>
+  <rect x="44" y="44" width="936" height="936" rx="212" fill="none" stroke="#262932" stroke-width="10"/>
+</svg>

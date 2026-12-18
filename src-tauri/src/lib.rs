@@ -50,24 +50,24 @@ struct AppState {
 fn icon_catalog() -> Vec<IconOptionInfo> {
     vec![
         IconOptionInfo {
-            id: "option-1-kora-pulse".to_string(),
-            name: "Kora Pulse".to_string(),
-            subtitle: "Cápsula estudio + barras de nivel tricolor".to_string(),
+            id: "hw-dial".to_string(),
+            name: "Hardware Dial".to_string(),
+            subtitle: "Aluminio anodizado + dial físico naranja (estilo Braun)".to_string(),
         },
         IconOptionInfo {
-            id: "option-2-warm-capsule".to_string(),
-            name: "Warm Capsule".to_string(),
-            subtitle: "Condensador cálido en cobre y carbón".to_string(),
+            id: "monolith-grille".to_string(),
+            name: "Monolith Grille".to_string(),
+            subtitle: "Titanio oscuro cepillado con rejilla acústica y LED".to_string(),
         },
         IconOptionInfo {
-            id: "option-3-prism-wave".to_string(),
-            name: "Prism Wave".to_string(),
-            subtitle: "Ondas acústicas cian y esmeralda".to_string(),
+            id: "swiss-signal".to_string(),
+            name: "Swiss VU".to_string(),
+            subtitle: "Vúmetro analógico editorial en hueso, carbón y bermellón".to_string(),
         },
         IconOptionInfo {
-            id: "option-4-k-meter".to_string(),
-            name: "K-Meter".to_string(),
-            subtitle: "Monograma K minimalista ultra legible".to_string(),
+            id: "kora-aperture".to_string(),
+            name: "Kora Architectural".to_string(),
+            subtitle: "Monograma K geométrico en pizarra, marfil y cobre".to_string(),
         },
     ]
 }

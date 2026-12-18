@@ -32,7 +32,7 @@ KoraMic es una alternativa moderna, abierta y ultraligera a consolas complejas c
 3. **Paneles desplegables secundarios**:
    - **Limpieza y Control Dinámico**: Noise Gate ajustable, Filtro Anti-Retumbo (80 Hz), Compresor Vocal y Limitador Anti-Saturación.
    - **Laboratorio Experimental**: Calidez Armónica (*Tube Drive*), Cuerpo Sub-Grave (95 Hz) y Modo Radio / Comms.
-   - **4 Opciones de Ícono intercambiables** en vivo (*Kora Pulse*, *Warm Capsule*, *Prism Wave* y *K-Meter*).
+   - **4 Opciones de Ícono vectoriales intercambiables** en vivo (*Hardware Dial*, *Monolith Grille*, *Swiss VU* y *Kora Architectural*), renderizados en SVG con `resvg`.
 4. **Modo Ligero ("Solo Rust")**:
    - Pulsa **Modo Ligero** o cierra la ventana (`X`): la interfaz web se destruye por completo para liberar memoria y tu micrófono sigue procesándose en la bandeja del sistema.
 
