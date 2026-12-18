@@ -252,9 +252,9 @@ impl AtomicDspParams {
         self.gate_threshold_db.store(p.gate_threshold_db.clamp(-70.0, -18.0).to_bits(), Ordering::Relaxed);
         self.tone_x.store(p.tone_x.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed);
         self.tone_y.store(p.tone_y.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed);
-        self.eq_bass_db.store(p.eq_bass_db.clamp(-12.0, 12.0).to_bits(), Ordering::Relaxed);
-        self.eq_mid_db.store(p.eq_mid_db.clamp(-12.0, 12.0).to_bits(), Ordering::Relaxed);
-        self.eq_high_db.store(p.eq_high_db.clamp(-12.0, 12.0).to_bits(), Ordering::Relaxed);
+        self.eq_bass_db.store(p.eq_bass_db.clamp(-18.0, 18.0).to_bits(), Ordering::Relaxed);
+        self.eq_mid_db.store(p.eq_mid_db.clamp(-18.0, 18.0).to_bits(), Ordering::Relaxed);
+        self.eq_high_db.store(p.eq_high_db.clamp(-18.0, 18.0).to_bits(), Ordering::Relaxed);
         self.comp_amount.store(p.comp_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.drive_amount.store(p.drive_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.bass_body.store(p.bass_body.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
@@ -356,10 +356,10 @@ impl VoiceProcessor {
             eq_high: [Biquad::identity(); 2],
             sub_body: [Biquad::identity(); 2],
             radio_bp: [Biquad::identity(); 2],
-            last_tone_x: f32::NAN,
-            last_tone_y: f32::NAN,
-            last_eq: [f32::NAN; 3],
-            last_bass_body: f32::NAN,
+            last_tone_x: f32::NEG_INFINITY,
+            last_tone_y: f32::NEG_INFINITY,
+            last_eq: [f32::NEG_INFINITY; 3],
+            last_bass_body: f32::NEG_INFINITY,
         };
         for ch in 0..2 {
             proc.hpf[ch].set_highpass(sr, 80.0, 0.707);
@@ -370,43 +370,49 @@ impl VoiceProcessor {
     }
 
     fn update_filters(&mut self, p: &DspParams) {
-        if (p.tone_x - self.last_tone_x).abs() > 0.001 || (p.tone_y - self.last_tone_y).abs() > 0.001 {
-            // Expressive vocal-band sculpting so every movement on the 2D Tone Pad is clearly audible
-            let low_db = (-p.tone_x * 11.0) + (p.tone_y * 2.0);
-            let pres_db = p.tone_y * 10.5;
-            let high_db = (p.tone_x * 11.5) + (p.tone_y * 3.0);
+        if !self.last_tone_x.is_finite()
+            || !self.last_tone_y.is_finite()
+            || (p.tone_x - self.last_tone_x).abs() > 0.001
+            || (p.tone_y - self.last_tone_y).abs() > 0.001
+        {
+            // Expressive Voicemeeter-inspired vocal color sculpting:
+            // X: -1 (Cálido / deep warm bass) <-> +1 (Brillo / crisp bright air)
+            // Y: -1 (Suave / relaxed mellow)  <-> +1 (Presencia / bold forward voice)
+            let low_db = (-p.tone_x * 14.5) + (p.tone_y * 2.5);
+            let pres_db = (p.tone_y * 13.0) + (p.tone_x * 2.0);
+            let high_db = (p.tone_x * 14.5) + (p.tone_y * 4.0);
             for ch in 0..2 {
-                self.low_shelf[ch].set_low_shelf(self.sample_rate, 190.0, low_db);
-                self.presence[ch].set_peaking(self.sample_rate, 2600.0, 0.85, pres_db);
-                self.high_shelf[ch].set_high_shelf(self.sample_rate, 5200.0, high_db);
+                self.low_shelf[ch].set_low_shelf(self.sample_rate, 220.0, low_db);
+                self.presence[ch].set_peaking(self.sample_rate, 2400.0, 0.75, pres_db);
+                self.high_shelf[ch].set_high_shelf(self.sample_rate, 4400.0, high_db);
             }
             self.last_tone_x = p.tone_x;
             self.last_tone_y = p.tone_y;
         }
 
-        if (p.eq_bass_db - self.last_eq[0]).abs() > 0.01 {
+        if !self.last_eq[0].is_finite() || (p.eq_bass_db - self.last_eq[0]).abs() > 0.01 {
             for ch in 0..2 {
-                self.eq_bass[ch].set_low_shelf(self.sample_rate, 115.0, p.eq_bass_db);
+                self.eq_bass[ch].set_low_shelf(self.sample_rate, 165.0, p.eq_bass_db);
             }
             self.last_eq[0] = p.eq_bass_db;
         }
-        if (p.eq_mid_db - self.last_eq[1]).abs() > 0.01 {
+        if !self.last_eq[1].is_finite() || (p.eq_mid_db - self.last_eq[1]).abs() > 0.01 {
             for ch in 0..2 {
-                self.eq_mid[ch].set_peaking(self.sample_rate, 1250.0, 1.0, p.eq_mid_db);
+                self.eq_mid[ch].set_peaking(self.sample_rate, 1150.0, 0.85, p.eq_mid_db);
             }
             self.last_eq[1] = p.eq_mid_db;
         }
-        if (p.eq_high_db - self.last_eq[2]).abs() > 0.01 {
+        if !self.last_eq[2].is_finite() || (p.eq_high_db - self.last_eq[2]).abs() > 0.01 {
             for ch in 0..2 {
-                self.eq_high[ch].set_high_shelf(self.sample_rate, 6500.0, p.eq_high_db);
+                self.eq_high[ch].set_high_shelf(self.sample_rate, 4800.0, p.eq_high_db);
             }
             self.last_eq[2] = p.eq_high_db;
         }
 
-        if (p.bass_body - self.last_bass_body).abs() > 0.001 {
-            let sub_db = p.bass_body.clamp(0.0, 1.0) * 6.5;
+        if !self.last_bass_body.is_finite() || (p.bass_body - self.last_bass_body).abs() > 0.001 {
+            let sub_db = p.bass_body.clamp(0.0, 1.0) * 14.0;
             for ch in 0..2 {
-                self.sub_body[ch].set_low_shelf(self.sample_rate, 95.0, sub_db);
+                self.sub_body[ch].set_low_shelf(self.sample_rate, 115.0, sub_db);
             }
             self.last_bass_body = p.bass_body;
         }
@@ -520,13 +526,13 @@ impl VoiceProcessor {
             }
 
             if drive > 0.01 {
-                let k = 1.0 + drive * 4.5;
+                let k = 1.0 + drive * 7.5;
                 let norm = k.tanh();
-                l = (l * k + 0.06 * drive * l * l).tanh() / norm;
+                l = (l * k + 0.08 * drive * l * l).tanh() / norm;
                 r = if params.mono {
                     l
                 } else {
-                    (r * k + 0.06 * drive * r * r).tanh() / norm
+                    (r * k + 0.08 * drive * r * r).tanh() / norm
                 };
             }
 
@@ -677,5 +683,72 @@ mod tests {
                 assert!(block.iter().all(|v| v.is_finite()));
             }
         }
+    }
+
+    #[test]
+    fn eq_and_tone_pad_actually_boost_and_cut_frequencies() {
+        let make_sine = |freq: f32| -> Vec<f32> {
+            let mut v = vec![0.0_f32; 8192];
+            for i in 0..4096 {
+                let s = (2.0 * PI * freq * (i as f32) / 48000.0).sin() * 0.08;
+                v[i * 2] = s;
+                v[i * 2 + 1] = s;
+            }
+            v
+        };
+
+        let base = DspParams {
+            muted: false,
+            mono: true,
+            low_cut: false,
+            gain_db: 0.0,
+            gate_enabled: false,
+            gate_threshold_db: -60.0,
+            tone_x: 0.0,
+            tone_y: 0.0,
+            eq_bass_db: 0.0,
+            eq_mid_db: 0.0,
+            eq_high_db: 0.0,
+            comp_amount: 0.0,
+            drive_amount: 0.0,
+            bass_body: 0.0,
+            radio_mode: false,
+            limiter_enabled: false,
+            bus_b_enabled: true,
+            bus_a_gain_db: 0.0,
+            bus_b_gain_db: 0.0,
+        };
+
+        // 1. Verify 3-band EQ Bass (+12 dB at 100 Hz) measurably boosts bass
+        let mut p_flat = VoiceProcessor::new(48000.0);
+        let mut s_flat = make_sine(100.0);
+        let rms_flat = p_flat.process_stereo_block(&mut s_flat, &base).output_rms;
+
+        let mut p_bass = VoiceProcessor::new(48000.0);
+        let mut s_bass = make_sine(100.0);
+        let mut bass_params = base.clone();
+        bass_params.eq_bass_db = 12.0;
+        let rms_bass = p_bass.process_stereo_block(&mut s_bass, &bass_params).output_rms;
+        assert!(
+            rms_bass > rms_flat * 2.2,
+            "EQ Bass +12dB failed to boost 100Hz: flat={rms_flat}, bass={rms_bass}"
+        );
+
+        // 2. Verify Tone Pad X (-1.0 Cálido vs +1.0 Brillo) dramatically changes 6kHz energy
+        let mut p_warm = VoiceProcessor::new(48000.0);
+        let mut s_warm = make_sine(6000.0);
+        let mut warm_params = base.clone();
+        warm_params.tone_x = -1.0;
+        let rms_warm = p_warm.process_stereo_block(&mut s_warm, &warm_params).output_rms;
+
+        let mut p_bright = VoiceProcessor::new(48000.0);
+        let mut s_bright = make_sine(6000.0);
+        let mut bright_params = base.clone();
+        bright_params.tone_x = 1.0;
+        let rms_bright = p_bright.process_stereo_block(&mut s_bright, &bright_params).output_rms;
+        assert!(
+            rms_bright > rms_warm * 5.0,
+            "Tone Pad X failed to sculpt 6kHz: warm={rms_warm}, bright={rms_bright}"
+        );
     }
 }

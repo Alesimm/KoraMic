@@ -1,4 +1,4 @@
-//! Persistent user settings and curated voice presets for KoraMic.
+//! Persistent user settings and customizable voice profiles for Kora Mic.
 
 use std::fs;
 use std::path::PathBuf;
@@ -33,29 +33,35 @@ pub struct AppSettings {
     pub monitor_output_device: String,
     pub monitor_enabled: bool,
     pub active_preset: String,
-    pub icon_option: String,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default)]
     pub guide_mode: bool,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
+    #[serde(default = "builtin_presets")]
+    pub profiles: Vec<PresetDef>,
     pub dsp: DspParams,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
+        let profiles = builtin_presets();
+        let initial_dsp = profiles
+            .first()
+            .map(|p| p.dsp.clone())
+            .unwrap_or_default();
         Self {
             input_device: "default".to_string(),
             main_output_device: "none".to_string(),
             monitor_output_device: "default".to_string(),
             monitor_enabled: false,
             active_preset: "my-voice".to_string(),
-            icon_option: "kora-ink-mic".to_string(),
             theme: "light".to_string(),
             guide_mode: false,
             close_to_tray: true,
-            dsp: preset_by_id("my-voice").map(|p| p.dsp).unwrap_or_default(),
+            profiles,
+            dsp: initial_dsp,
         }
     }
 }
@@ -75,9 +81,9 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gate_threshold_db: -48.0,
                 tone_x: -0.28,
                 tone_y: 0.22,
-                eq_bass_db: 0.5,
+                eq_bass_db: 1.5,
                 eq_mid_db: 0.0,
-                eq_high_db: 0.5,
+                eq_high_db: 1.0,
                 comp_amount: 0.40,
                 drive_amount: 0.08,
                 bass_body: 0.14,
@@ -125,12 +131,12 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gain_db: 1.5,
                 gate_enabled: true,
                 gate_threshold_db: -42.0,
-                tone_x: 0.15,
-                tone_y: 0.42,
-                eq_bass_db: -1.0,
-                eq_mid_db: 1.8,
-                eq_high_db: 1.2,
-                comp_amount: 0.52,
+                tone_x: 0.18,
+                tone_y: 0.45,
+                eq_bass_db: -1.5,
+                eq_mid_db: 2.5,
+                eq_high_db: 2.0,
+                comp_amount: 0.55,
                 drive_amount: 0.05,
                 bass_body: 0.10,
                 radio_mode: false,
@@ -153,9 +159,9 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gate_threshold_db: -46.0,
                 tone_x: 0.25,
                 tone_y: 0.35,
-                eq_bass_db: -2.0,
-                eq_mid_db: 2.0,
-                eq_high_db: 1.0,
+                eq_bass_db: -2.5,
+                eq_mid_db: 2.5,
+                eq_high_db: 1.5,
                 comp_amount: 0.45,
                 drive_amount: 0.0,
                 bass_body: 0.0,
@@ -177,14 +183,14 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gain_db: 1.0,
                 gate_enabled: true,
                 gate_threshold_db: -45.0,
-                tone_x: -0.35,
-                tone_y: 0.30,
-                eq_bass_db: 3.2,
-                eq_mid_db: -0.8,
-                eq_high_db: 1.8,
+                tone_x: -0.45,
+                tone_y: 0.35,
+                eq_bass_db: 5.5,
+                eq_mid_db: -1.5,
+                eq_high_db: 3.0,
                 comp_amount: 0.68,
-                drive_amount: 0.28,
-                bass_body: 0.42,
+                drive_amount: 0.32,
+                bass_body: 0.48,
                 radio_mode: false,
                 limiter_enabled: true,
                 bus_b_enabled: true,
@@ -195,28 +201,22 @@ pub fn builtin_presets() -> Vec<PresetDef> {
     ]
 }
 
-pub fn preset_by_id(id: &str) -> Option<PresetDef> {
-    builtin_presets().into_iter().find(|p| p.id == id)
-}
-
 fn config_path() -> Option<PathBuf> {
     ProjectDirs::from("com", "koramic", "KoraMic")
         .map(|dirs| dirs.config_dir().join("settings.json"))
 }
 
-/// Instant disk read (< 1ms) so the window opens immediately without waiting for WASAPI.
 pub fn load_saved_settings_fast() -> (AppSettings, bool) {
-    let valid_icons = ["kora-ink-mic", "kora-ink-wave", "kora-ink-crest", "kora-ink-pulse"];
     if let Some(path) = config_path() {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
                 let mut changed = false;
-                if !valid_icons.contains(&parsed.icon_option.as_str()) {
-                    parsed.icon_option = "kora-ink-mic".to_string();
-                    changed = true;
-                }
                 if parsed.theme != "light" && parsed.theme != "dark" {
                     parsed.theme = "light".to_string();
+                    changed = true;
+                }
+                if parsed.profiles.is_empty() {
+                    parsed.profiles = builtin_presets();
                     changed = true;
                 }
                 if changed {

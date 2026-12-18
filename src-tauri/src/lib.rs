@@ -1,10 +1,9 @@
 pub mod audio;
 pub mod settings;
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -16,25 +15,17 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuil
 use audio::dsp::{AtomicDspParams, DspParams};
 use audio::engine::{list_devices, AudioEngine, DeviceList, MeterSnapshot};
 use settings::{
-    apply_smart_device_defaults, builtin_presets, load_saved_settings_fast, preset_by_id,
-    save_settings, AppSettings, PresetDef,
+    apply_smart_device_defaults, builtin_presets, load_saved_settings_fast, save_settings,
+    AppSettings, PresetDef,
 };
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IconOptionInfo {
-    pub id: String,
-    pub name: String,
-    pub subtitle: String,
-}
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitialStatePayload {
     pub devices: DeviceList,
     pub settings: AppSettings,
-    pub presets: Vec<PresetDef>,
-    pub icon_options: Vec<IconOptionInfo>,
     pub status_message: String,
     pub app_version: String,
 }
@@ -47,6 +38,13 @@ pub struct DevicesReadyPayload {
     pub status_message: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilesUpdatePayload {
+    pub profiles: Vec<PresetDef>,
+    pub active_preset: String,
+}
+
 struct AppState {
     engine: AudioEngine,
     settings: Mutex<AppSettings>,
@@ -55,71 +53,6 @@ struct AppState {
     tray_icon: Mutex<Option<TrayIcon>>,
     tray_mute_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     tray_mon_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
-}
-
-fn icon_catalog() -> Vec<IconOptionInfo> {
-    vec![
-        IconOptionInfo {
-            id: "kora-ink-mic".to_string(),
-            name: "Kora Estudio".to_string(),
-            subtitle: "Grabado en tinta con micrófono clásico, ondas y sello K rojo".to_string(),
-        },
-        IconOptionInfo {
-            id: "kora-ink-wave".to_string(),
-            name: "Kora Resonancia".to_string(),
-            subtitle: "Arcos acústicos y ondas en tinta marfil con sello K rojo".to_string(),
-        },
-        IconOptionInfo {
-            id: "kora-ink-crest".to_string(),
-            name: "Kora Creciente".to_string(),
-            subtitle: "Media luna sonora con barras vocales y sello K rojo".to_string(),
-        },
-        IconOptionInfo {
-            id: "kora-ink-pulse".to_string(),
-            name: "Kora Pulso".to_string(),
-            subtitle: "Círculo Zen con pulso de voz y sello K rojo".to_string(),
-        },
-    ]
-}
-
-fn resolve_icon_ico_path(app: &AppHandle, option_id: &str) -> Option<PathBuf> {
-    let filename = format!("{option_id}.ico");
-    let mut candidates = Vec::new();
-    if let Ok(exe_dir) = std::env::current_exe() {
-        if let Some(parent) = exe_dir.parent() {
-            candidates.push(parent.join("icons").join("variants").join(&filename));
-            candidates.push(parent.join("icons").join(&filename));
-        }
-    }
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("icons").join("variants").join(&filename));
-        candidates.push(res_dir.join(&filename));
-    }
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("icons")
-            .join("variants")
-            .join(&filename),
-    );
-    candidates.into_iter().find(|p| p.exists())
-}
-
-fn load_variant_image(app: &AppHandle, option_id: &str) -> Option<Image<'static>> {
-    let path = resolve_icon_ico_path(app, option_id)?;
-    let bytes = std::fs::read(path).ok()?;
-    Image::from_bytes(&bytes).ok().map(|img| img.to_owned())
-}
-
-fn apply_window_and_tray_icon(app: &AppHandle, option_id: &str) {
-    if let Some(img) = load_variant_image(app, option_id) {
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.set_icon(img.clone());
-        }
-        let state = app.state::<AppState>();
-        if let Some(tray) = state.tray_icon.lock().as_ref() {
-            let _ = tray.set_icon(Some(img));
-        };
-    }
 }
 
 fn show_or_recreate_main_window(app: &AppHandle) {
@@ -139,10 +72,6 @@ fn show_or_recreate_main_window(app: &AppHandle) {
         .center();
 
     if let Ok(win) = builder.build() {
-        let option_id = app.state::<AppState>().settings.lock().icon_option.clone();
-        if let Some(img) = load_variant_image(app, &option_id) {
-            let _ = win.set_icon(img);
-        }
         let _ = win.set_focus();
     }
 }
@@ -159,15 +88,12 @@ fn sync_tray_checks(state: &AppState) {
 
 #[tauri::command]
 fn get_initial_state(state: tauri::State<'_, AppState>) -> InitialStatePayload {
-    // Returns cached devices instantly so UI paints in < 50ms
     let devices = state.devices_cache.lock().clone();
     let settings = state.settings.lock().clone();
     let meters = state.engine.get_meters();
     InitialStatePayload {
         devices,
         settings,
-        presets: builtin_presets(),
-        icon_options: icon_catalog(),
         status_message: meters.status_message,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
     }
@@ -205,7 +131,6 @@ fn set_devices(
     )
 }
 
-/// Ultra-fast atomic update (zero disk I/O) for smooth 60 FPS knob/fader dragging.
 #[tauri::command]
 fn update_dsp_live(
     state: tauri::State<'_, AppState>,
@@ -247,66 +172,94 @@ fn update_preferences(
 
 #[tauri::command]
 fn apply_preset(state: tauri::State<'_, AppState>, preset_id: String) -> Result<DspParams, String> {
-    let preset = preset_by_id(&preset_id)
-        .ok_or_else(|| format!("Preset '{preset_id}' no encontrado"))?;
-    let mut new_dsp = preset.dsp;
-    {
-        let s = state.settings.lock();
-        new_dsp.muted = s.dsp.muted;
-        new_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
-        new_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
-        new_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
-    }
+    let mut s = state.settings.lock();
+    let found = s
+        .profiles
+        .iter()
+        .find(|p| p.id == preset_id)
+        .cloned()
+        .ok_or_else(|| format!("Perfil '{preset_id}' no encontrado"))?;
+
+    let mut new_dsp = found.dsp;
+    new_dsp.muted = s.dsp.muted;
+    new_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
+    new_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
+    new_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
 
     state.engine.params.update(&new_dsp);
-    {
-        let mut s = state.settings.lock();
-        s.dsp = new_dsp.clone();
-        s.active_preset = preset_id;
-        save_settings(&s)?;
-    }
+    s.dsp = new_dsp.clone();
+    s.active_preset = preset_id;
+    save_settings(&s)?;
     Ok(new_dsp)
+}
+
+#[tauri::command]
+fn create_profile(
+    state: tauri::State<'_, AppState>,
+    name: String,
+) -> Result<ProfilesUpdatePayload, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("Escribe un nombre para el perfil".to_string());
+    }
+    let mut s = state.settings.lock();
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let id = format!("custom-{ts}");
+    let new_profile = PresetDef {
+        id: id.clone(),
+        name: clean.chars().take(28).collect(),
+        subtitle: "Perfil personalizado guardado por ti".to_string(),
+        dsp: s.dsp.clone(),
+    };
+    s.profiles.push(new_profile);
+    s.active_preset = id.clone();
+    save_settings(&s)?;
+    Ok(ProfilesUpdatePayload {
+        profiles: s.profiles.clone(),
+        active_preset: id,
+    })
+}
+
+#[tauri::command]
+fn delete_profile(
+    state: tauri::State<'_, AppState>,
+    preset_id: String,
+) -> Result<ProfilesUpdatePayload, String> {
+    let mut s = state.settings.lock();
+    if s.profiles.len() <= 1 {
+        return Err("Debe quedar al menos un perfil".to_string());
+    }
+    s.profiles.retain(|p| p.id != preset_id);
+    if s.active_preset == preset_id {
+        s.active_preset = "custom".to_string();
+    }
+    save_settings(&s)?;
+    Ok(ProfilesUpdatePayload {
+        profiles: s.profiles.clone(),
+        active_preset: s.active_preset.clone(),
+    })
+}
+
+#[tauri::command]
+fn reset_default_profiles(
+    state: tauri::State<'_, AppState>,
+) -> Result<ProfilesUpdatePayload, String> {
+    let mut s = state.settings.lock();
+    s.profiles = builtin_presets();
+    s.active_preset = "my-voice".to_string();
+    save_settings(&s)?;
+    Ok(ProfilesUpdatePayload {
+        profiles: s.profiles.clone(),
+        active_preset: s.active_preset.clone(),
+    })
 }
 
 #[tauri::command]
 fn reset_clip(state: tauri::State<'_, AppState>) {
     state.engine.meters.reset_clip();
-}
-
-#[tauri::command]
-fn set_app_icon(
-    app: AppHandle,
-    state: tauri::State<'_, AppState>,
-    option_id: String,
-) -> Result<String, String> {
-    if !icon_catalog().iter().any(|o| o.id == option_id) {
-        return Err("Opción de ícono inválida".to_string());
-    }
-    {
-        let mut s = state.settings.lock();
-        s.icon_option = option_id.clone();
-        save_settings(&s)?;
-    }
-    apply_window_and_tray_icon(&app, &option_id);
-
-    #[cfg(target_os = "windows")]
-    if let Some(ico_path) = resolve_icon_ico_path(&app, &option_id) {
-        let script = format!(
-            "$lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'KoraMic.lnk'; \
-             if (Test-Path $lnk) {{ \
-               $ws = New-Object -ComObject WScript.Shell; \
-               $sc = $ws.CreateShortcut($lnk); \
-               $sc.IconLocation = '{}'; \
-               $sc.Save() \
-             }}",
-            ico_path.display().to_string().replace('\'', "''")
-        );
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-            .spawn();
-    }
-
-    Ok(option_id)
 }
 
 #[tauri::command]
@@ -361,7 +314,6 @@ fn open_windows_sound_panel() -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Fast non-blocking load so window opens instantaneously
     let (initial_settings, had_saved_file) = load_saved_settings_fast();
     let atomic_params = Arc::new(AtomicDspParams::from_params(&initial_settings.dsp));
     let engine = AudioEngine::new(atomic_params);
@@ -392,8 +344,10 @@ pub fn run() {
             persist_settings,
             update_preferences,
             apply_preset,
+            create_profile,
+            delete_profile,
+            reset_default_profiles,
             reset_clip,
-            set_app_icon,
             minimize_to_tray,
             handle_close_action,
             window_minimize,
@@ -486,10 +440,11 @@ pub fn run() {
                     }
                 });
 
-            if let Some(img) = load_variant_image(&handle, &initial_settings.icon_option)
-                .or_else(|| app.default_window_icon().cloned())
-            {
-                tray_builder = tray_builder.icon(img);
+            // Dedicated frameless high-visibility tray icon (embedded in binary)
+            if let Ok(tray_img) = Image::from_bytes(TRAY_ICON_PNG) {
+                tray_builder = tray_builder.icon(tray_img.to_owned());
+            } else if let Some(def_img) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(def_img);
             }
 
             let tray = tray_builder.build(&handle)?;
@@ -500,9 +455,7 @@ pub fn run() {
                 *state.tray_mon_item.lock() = Some(mon_item);
             }
 
-            apply_window_and_tray_icon(&handle, &initial_settings.icon_option);
-
-            // Async background audio startup so the UI opens immediately without blocking
+            // Async background audio startup
             let boot_app = handle.clone();
             std::thread::spawn(move || {
                 let devs = list_devices();

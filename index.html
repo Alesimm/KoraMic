@@ -16,9 +16,41 @@
           </div>
         </div>
 
-        <nav class="presets-nav" aria-label="Perfiles de voz">
-          <div id="presets-container" class="presets-list"></div>
-        </nav>
+        <!-- Collapsible Profile Dropdown (Create / Select / Delete) -->
+        <div class="profile-anchor">
+          <button
+            id="btn-profiles"
+            type="button"
+            class="profile-trigger"
+            aria-expanded="false"
+            aria-controls="profiles-dropdown"
+            data-guide-title="Perfiles de voz"
+            data-guide-desc="Abre este menú para cambiar de perfil, guardar tus ajustes actuales como un perfil nuevo o eliminar los que no uses."
+          >
+            <span class="profile-kicker">Perfil</span>
+            <span id="active-profile-name" class="profile-active-label">Mi voz</span>
+            <span class="profile-chevron">▾</span>
+          </button>
+
+          <div id="profiles-dropdown" class="profiles-panel" hidden>
+            <div class="profiles-panel-head">
+              <span>Tus perfiles</span>
+              <button id="btn-reset-profiles" type="button" class="link-reset-btn" title="Restaurar los 5 perfiles predeterminados">Restaurar base</button>
+            </div>
+            <div id="profiles-list" class="profiles-items"></div>
+            <div class="settings-divider"></div>
+            <form id="form-new-profile" class="new-profile-form">
+              <input
+                id="input-profile-name"
+                type="text"
+                maxlength="28"
+                placeholder="Nuevo perfil (ej. Streaming)"
+                autocomplete="off"
+              />
+              <button type="submit" class="save-profile-btn">Crear</button>
+            </form>
+          </div>
+        </div>
 
         <div class="topbar-actions">
           <button
@@ -204,7 +236,6 @@
           <div class="tabs-bar" role="tablist">
             <button type="button" class="tab-btn active" data-tab="eq" role="tab" aria-selected="true">Ecualización</button>
             <button type="button" class="tab-btn" data-tab="lab" role="tab" aria-selected="false">Experimental</button>
-            <button type="button" class="tab-btn" data-tab="icons" role="tab" aria-selected="false">Íconos</button>
             <span id="tab-indicator" class="tab-indicator"></span>
           </div>
 
@@ -222,7 +253,7 @@
                 data-guide-desc="Da más cuerpo y profundidad a tu voz si subes, o quita sonido retumbante si bajas. Arrastra arriba/abajo o usa la rueda."
               >
                 <span class="knob-label">Graves</span>
-                <div class="rotary" data-knob="eqBass" data-min="-12" data-max="12" data-default="0">
+                <div class="rotary" data-knob="eqBass" data-min="-18" data-max="18" data-default="0">
                   <svg class="rotary-svg" viewBox="0 0 84 84">
                     <circle class="r-track" cx="42" cy="42" r="33" />
                     <circle class="r-arc" id="arc-eqBass" cx="42" cy="42" r="33" />
@@ -238,7 +269,7 @@
                 data-guide-desc="Controla el cuerpo principal de la voz humana. Subirlo hace la voz más presente; bajarlo la vuelve más suave."
               >
                 <span class="knob-label">Medios</span>
-                <div class="rotary" data-knob="eqMid" data-min="-12" data-max="12" data-default="0">
+                <div class="rotary" data-knob="eqMid" data-min="-18" data-max="18" data-default="0">
                   <svg class="rotary-svg" viewBox="0 0 84 84">
                     <circle class="r-track" cx="42" cy="42" r="33" />
                     <circle class="r-arc" id="arc-eqMid" cx="42" cy="42" r="33" />
@@ -254,7 +285,7 @@
                 data-guide-desc="Añade aire, nitidez y claridad al hablar. Si las 'S' suenan fuertes, bájalo un poco."
               >
                 <span class="knob-label">Agudos</span>
-                <div class="rotary" data-knob="eqHigh" data-min="-12" data-max="12" data-default="0">
+                <div class="rotary" data-knob="eqHigh" data-min="-18" data-max="18" data-default="0">
                   <svg class="rotary-svg" viewBox="0 0 84 84">
                     <circle class="r-track" cx="42" cy="42" r="33" />
                     <circle class="r-arc" id="arc-eqHigh" cx="42" cy="42" r="33" />
@@ -439,15 +470,6 @@
             <div class="tip-banner">
               <strong>Consejo rápido:</strong> Pulsa <b>Oír en A</b> a la izquierda para escuchar tu voz en tus auriculares mientras mueves el panel <b>Tono</b> o estos efectos.
             </div>
-          </div>
-
-          <!-- TAB 3: ÍCONOS (4 Woodblock Ink Options with Red K Stamp) -->
-          <div class="tab-pane" id="panel-icons">
-            <div class="section-row-head">
-              <span class="section-title">Ícono de la aplicación</span>
-              <span class="section-hint">Se actualiza en ventana, bandeja y Escritorio</span>
-            </div>
-            <div id="icon-picker" class="icons-grid"></div>
           </div>
         </section>
 

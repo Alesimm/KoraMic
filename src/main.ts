@@ -35,19 +35,6 @@ interface DspParams {
   busBGainDb: number;
 }
 
-interface AppSettings {
-  inputDevice: string;
-  mainOutputDevice: string;
-  monitorOutputDevice: string;
-  monitorEnabled: boolean;
-  activePreset: string;
-  iconOption: string;
-  theme: 'light' | 'dark';
-  guideMode: boolean;
-  closeToTray: boolean;
-  dsp: DspParams;
-}
-
 interface PresetDef {
   id: string;
   name: string;
@@ -55,17 +42,22 @@ interface PresetDef {
   dsp: DspParams;
 }
 
-interface IconOptionInfo {
-  id: string;
-  name: string;
-  subtitle: string;
+interface AppSettings {
+  inputDevice: string;
+  mainOutputDevice: string;
+  monitorOutputDevice: string;
+  monitorEnabled: boolean;
+  activePreset: string;
+  theme: 'light' | 'dark';
+  guideMode: boolean;
+  closeToTray: boolean;
+  profiles: PresetDef[];
+  dsp: DspParams;
 }
 
 interface InitialStatePayload {
   devices: DeviceList;
   settings: AppSettings;
-  presets: PresetDef[];
-  iconOptions: IconOptionInfo[];
   statusMessage: string;
   appVersion: string;
 }
@@ -74,6 +66,11 @@ interface DevicesReadyPayload {
   devices: DeviceList;
   settings: AppSettings;
   statusMessage: string;
+}
+
+interface ProfilesUpdatePayload {
+  profiles: PresetDef[];
+  activePreset: string;
 }
 
 interface MeterSnapshot {
@@ -89,7 +86,6 @@ interface MeterSnapshot {
   statusMessage: string;
 }
 
-// Keep native desktop app behavior (no browser menus or shortcuts)
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
   if (
@@ -101,6 +97,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     closeSettingsPanel();
+    closeProfilesPanel();
   }
 });
 window.addEventListener(
@@ -113,10 +110,16 @@ window.addEventListener(
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const brandIcon = el<HTMLImageElement>('brand-icon');
-const presetsContainer = el<HTMLDivElement>('presets-container');
-const iconPicker = el<HTMLDivElement>('icon-picker');
 const tabIndicator = el<HTMLSpanElement>('tab-indicator');
+
+// Profile dropdown elements
+const btnProfiles = el<HTMLButtonElement>('btn-profiles');
+const activeProfileName = el<HTMLSpanElement>('active-profile-name');
+const profilesDropdown = el<HTMLDivElement>('profiles-dropdown');
+const profilesListEl = el<HTMLDivElement>('profiles-list');
+const btnResetProfiles = el<HTMLButtonElement>('btn-reset-profiles');
+const formNewProfile = el<HTMLFormElement>('form-new-profile');
+const inputProfileName = el<HTMLInputElement>('input-profile-name');
 
 const btnGuide = el<HTMLButtonElement>('btn-guide');
 const btnSettings = el<HTMLButtonElement>('btn-settings');
@@ -170,8 +173,6 @@ const VU_SEGMENTS = 24;
 const vuSegEls: HTMLDivElement[] = [];
 
 let currentSettings: AppSettings;
-let presetsList: PresetDef[] = [];
-let iconsList: IconOptionInfo[] = [];
 
 const ZONE_LABELS: Record<MeterSnapshot['zone'], string> = {
   silent: 'Silencio',
@@ -250,6 +251,11 @@ function closeSettingsPanel() {
   btnSettings.setAttribute('aria-expanded', 'false');
 }
 
+function closeProfilesPanel() {
+  profilesDropdown.hidden = true;
+  btnProfiles.setAttribute('aria-expanded', 'false');
+}
+
 function positionTabIndicator() {
   const activeTab = document.querySelector<HTMLButtonElement>('.tab-btn.active');
   if (!activeTab) return;
@@ -257,7 +263,6 @@ function positionTabIndicator() {
   tabIndicator.style.width = `${activeTab.offsetWidth}px`;
 }
 
-// Rotary knob rendering (270 deg sweep, circumference 207.4, active span 155.5)
 function setKnobVisual(
   id: string,
   value: number,
@@ -272,7 +277,6 @@ function setKnobVisual(
   const valEl = document.getElementById(`val-${id}`);
   if (arc) {
     if (bipolar) {
-      // Subtle top center indicator + sweep proportional to excursion from 0
       const center = 0.5;
       const dist = Math.abs(norm - center);
       const arcLen = Math.max(3.5, dist * 155.5);
@@ -313,6 +317,52 @@ function updateToneVisual(x: number, y: number) {
   toneReadout.textContent = `${fmtNum(x, 2)} / ${fmtNum(y, 2)}`;
 }
 
+function renderProfilesDropdown() {
+  const active = currentSettings.profiles.find((p) => p.id === currentSettings.activePreset);
+  activeProfileName.textContent = active ? active.name : 'Personalizado';
+
+  profilesListEl.innerHTML = '';
+  for (const p of currentSettings.profiles) {
+    const row = document.createElement('div');
+    row.className = 'profile-item-row';
+
+    const selBtn = document.createElement('button');
+    selBtn.type = 'button';
+    selBtn.className = `profile-select-btn ${currentSettings.activePreset === p.id ? 'active' : ''}`;
+    selBtn.innerHTML = `<span>${p.name}</span>${currentSettings.activePreset === p.id ? '<span>✓</span>' : ''}`;
+    selBtn.title = p.subtitle;
+    selBtn.addEventListener('click', async () => {
+      const updated = await invoke<DspParams>('apply_preset', { presetId: p.id });
+      currentSettings.dsp = updated;
+      currentSettings.activePreset = p.id;
+      renderAllControls();
+      closeProfilesPanel();
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'profile-del-btn';
+    delBtn.textContent = '×';
+    delBtn.title = `Eliminar perfil "${p.name}"`;
+    delBtn.disabled = currentSettings.profiles.length <= 1;
+    delBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      try {
+        const res = await invoke<ProfilesUpdatePayload>('delete_profile', { presetId: p.id });
+        currentSettings.profiles = res.profiles;
+        currentSettings.activePreset = res.activePreset;
+        renderProfilesDropdown();
+      } catch {
+        // Ignore if last profile
+      }
+    });
+
+    row.appendChild(selBtn);
+    row.appendChild(delBtn);
+    profilesListEl.appendChild(row);
+  }
+}
+
 function renderAllControls() {
   const d = currentSettings.dsp;
   btnBusA.setAttribute('aria-pressed', String(currentSettings.monitorEnabled));
@@ -335,57 +385,14 @@ function renderAllControls() {
   const compTxt = `${Math.round(d.compAmount * 100)} %`;
   setKnobVisual('comp', d.compAmount, 0, 1, compTxt);
   setKnobVisual('compLab', d.compAmount, 0, 1, compTxt);
-  setKnobVisual('eqBass', d.eqBassDb, -12, 12, `${fmtSigned(d.eqBassDb)} dB`, true);
-  setKnobVisual('eqMid', d.eqMidDb, -12, 12, `${fmtSigned(d.eqMidDb)} dB`, true);
-  setKnobVisual('eqHigh', d.eqHighDb, -12, 12, `${fmtSigned(d.eqHighDb)} dB`, true);
+  setKnobVisual('eqBass', d.eqBassDb, -18, 18, `${fmtSigned(d.eqBassDb)} dB`, true);
+  setKnobVisual('eqMid', d.eqMidDb, -18, 18, `${fmtSigned(d.eqMidDb)} dB`, true);
+  setKnobVisual('eqHigh', d.eqHighDb, -18, 18, `${fmtSigned(d.eqHighDb)} dB`, true);
   setKnobVisual('gateThresh', d.gateThresholdDb, -70, -18, `${fmtNum(d.gateThresholdDb, 0)} dB`);
   setKnobVisual('drive', d.driveAmount, 0, 1, `${Math.round(d.driveAmount * 100)} %`);
   setKnobVisual('bassBody', d.bassBody, 0, 1, `${Math.round(d.bassBody * 100)} %`);
 
-  renderPresets();
-  renderIconPicker();
-}
-
-function renderPresets() {
-  presetsContainer.innerHTML = '';
-  for (const p of presetsList) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `preset-btn ${currentSettings.activePreset === p.id ? 'active' : ''}`;
-    btn.textContent = p.name;
-    btn.dataset.guideTitle = `Perfil: ${p.name}`;
-    btn.dataset.guideDesc = p.subtitle;
-    btn.addEventListener('click', async () => {
-      const updated = await invoke<DspParams>('apply_preset', { presetId: p.id });
-      currentSettings.dsp = updated;
-      currentSettings.activePreset = p.id;
-      renderAllControls();
-    });
-    presetsContainer.appendChild(btn);
-  }
-}
-
-function renderIconPicker() {
-  brandIcon.src = `/icons/${currentSettings.iconOption}.png`;
-  iconPicker.innerHTML = '';
-  for (const opt of iconsList) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `icon-option-card ${currentSettings.iconOption === opt.id ? 'active' : ''}`;
-    btn.innerHTML = `
-      <img src="/icons/${opt.id}.png" alt="${opt.name}" />
-      <span>
-        <span class="icon-opt-name">${opt.name}</span>
-        <span class="icon-opt-sub">${opt.subtitle}</span>
-      </span>
-    `;
-    btn.addEventListener('click', async () => {
-      await invoke('set_app_icon', { optionId: opt.id });
-      currentSettings.iconOption = opt.id;
-      renderIconPicker();
-    });
-    iconPicker.appendChild(btn);
-  }
+  renderProfilesDropdown();
 }
 
 function populateDeviceSelects(devices: DeviceList) {
@@ -427,11 +434,10 @@ function populateDeviceSelects(devices: DeviceList) {
   fillOut(selMonOut, false, currentSettings.monitorOutputDevice);
 }
 
-// Instant lock-free atomic push + debounced disk save for 60+ FPS zero-lag feel
 let persistTimer: number | null = null;
 function pushDspLive(presetId?: string) {
   currentSettings.activePreset = presetId !== undefined ? presetId : 'custom';
-  renderPresets();
+  renderProfilesDropdown();
   void invoke('update_dsp_live', {
     dsp: currentSettings.dsp,
     activePreset: currentSettings.activePreset === 'custom' ? null : currentSettings.activePreset,
@@ -578,47 +584,68 @@ function wireGuideMode() {
 }
 
 function wireEvents() {
-  // Window & Topbar Controls
   el('btn-win-min').addEventListener('click', () => void invoke('window_minimize'));
   el('btn-tray').addEventListener('click', () => void invoke('minimize_to_tray'));
   el('btn-win-close').addEventListener('click', () => void invoke('handle_close_action'));
   btnResetClip.addEventListener('click', () => void invoke('reset_clip'));
 
-  // Guide Mode Button
+  // Profile Dropdown
+  btnProfiles.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    closeSettingsPanel();
+    const opening = profilesDropdown.hidden;
+    profilesDropdown.hidden = !opening;
+    btnProfiles.setAttribute('aria-expanded', String(opening));
+    if (opening) inputProfileName.focus();
+  });
+
+  formNewProfile.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const name = inputProfileName.value.trim();
+    if (!name) return;
+    const res = await invoke<ProfilesUpdatePayload>('create_profile', { name });
+    currentSettings.profiles = res.profiles;
+    currentSettings.activePreset = res.activePreset;
+    inputProfileName.value = '';
+    renderProfilesDropdown();
+  });
+
+  btnResetProfiles.addEventListener('click', async () => {
+    const res = await invoke<ProfilesUpdatePayload>('reset_default_profiles');
+    currentSettings.profiles = res.profiles;
+    currentSettings.activePreset = res.activePreset;
+    renderProfilesDropdown();
+  });
+
+  // Guide Mode
   btnGuide.addEventListener('click', () => {
     currentSettings.guideMode = !currentSettings.guideMode;
     savePrefs();
   });
 
-  // Settings Collapsible Dropdown
+  // Settings Dropdown
   btnSettings.addEventListener('click', (ev) => {
     ev.stopPropagation();
+    closeProfilesPanel();
     const opening = settingsDropdown.hidden;
     settingsDropdown.hidden = !opening;
     btnSettings.setAttribute('aria-expanded', String(opening));
   });
+
   document.addEventListener('click', (ev) => {
-    if (!settingsDropdown.hidden && !settingsDropdown.contains(ev.target as Node) && ev.target !== btnSettings) {
+    const target = ev.target as Node;
+    if (!settingsDropdown.hidden && !settingsDropdown.contains(target) && target !== btnSettings) {
       closeSettingsPanel();
+    }
+    if (!profilesDropdown.hidden && !profilesDropdown.contains(target) && !btnProfiles.contains(target)) {
+      closeProfilesPanel();
     }
   });
 
-  btnThemeLight.addEventListener('click', () => {
-    currentSettings.theme = 'light';
-    savePrefs();
-  });
-  btnThemeDark.addEventListener('click', () => {
-    currentSettings.theme = 'dark';
-    savePrefs();
-  });
-  swGuide.addEventListener('click', () => {
-    currentSettings.guideMode = !currentSettings.guideMode;
-    savePrefs();
-  });
-  swCloseTray.addEventListener('click', () => {
-    currentSettings.closeToTray = !currentSettings.closeToTray;
-    savePrefs();
-  });
+  btnThemeLight.addEventListener('click', () => { currentSettings.theme = 'light'; savePrefs(); });
+  btnThemeDark.addEventListener('click', () => { currentSettings.theme = 'dark'; savePrefs(); });
+  swGuide.addEventListener('click', () => { currentSettings.guideMode = !currentSettings.guideMode; savePrefs(); });
+  swCloseTray.addEventListener('click', () => { currentSettings.closeToTray = !currentSettings.closeToTray; savePrefs(); });
   btnRefreshDev.addEventListener('click', async () => {
     const devs = await invoke<DeviceList>('refresh_devices');
     populateDeviceSelects(devs);
@@ -630,7 +657,7 @@ function wireEvents() {
   });
   btnQuitApp.addEventListener('click', () => void invoke('quit_app'));
 
-  // Underline Tabs with Smooth Sliding Indicator
+  // Tabs
   document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((tab) => {
     tab.addEventListener('click', () => {
       const target = tab.dataset.tab!;
@@ -657,38 +684,14 @@ function wireEvents() {
     renderAllControls();
     pushDspLive(currentSettings.activePreset);
   });
-  btnMono.addEventListener('click', () => {
-    currentSettings.dsp.mono = !currentSettings.dsp.mono;
-    renderAllControls();
-    pushDspLive();
-  });
-  btnLowcut.addEventListener('click', () => {
-    currentSettings.dsp.lowCut = !currentSettings.dsp.lowCut;
-    renderAllControls();
-    pushDspLive();
-  });
-  btnMute.addEventListener('click', () => {
-    currentSettings.dsp.muted = !currentSettings.dsp.muted;
-    renderAllControls();
-    pushDspLive(currentSettings.activePreset);
-  });
-  btnGateToggle.addEventListener('click', () => {
-    currentSettings.dsp.gateEnabled = !currentSettings.dsp.gateEnabled;
-    renderAllControls();
-    pushDspLive();
-  });
-  btnLimiterToggle.addEventListener('click', () => {
-    currentSettings.dsp.limiterEnabled = !currentSettings.dsp.limiterEnabled;
-    renderAllControls();
-    pushDspLive();
-  });
-  btnRadioToggle.addEventListener('click', () => {
-    currentSettings.dsp.radioMode = !currentSettings.dsp.radioMode;
-    renderAllControls();
-    pushDspLive();
-  });
+  btnMono.addEventListener('click', () => { currentSettings.dsp.mono = !currentSettings.dsp.mono; renderAllControls(); pushDspLive(); });
+  btnLowcut.addEventListener('click', () => { currentSettings.dsp.lowCut = !currentSettings.dsp.lowCut; renderAllControls(); pushDspLive(); });
+  btnMute.addEventListener('click', () => { currentSettings.dsp.muted = !currentSettings.dsp.muted; renderAllControls(); pushDspLive(currentSettings.activePreset); });
+  btnGateToggle.addEventListener('click', () => { currentSettings.dsp.gateEnabled = !currentSettings.dsp.gateEnabled; renderAllControls(); pushDspLive(); });
+  btnLimiterToggle.addEventListener('click', () => { currentSettings.dsp.limiterEnabled = !currentSettings.dsp.limiterEnabled; renderAllControls(); pushDspLive(); });
+  btnRadioToggle.addEventListener('click', () => { currentSettings.dsp.radioMode = !currentSettings.dsp.radioMode; renderAllControls(); pushDspLive(); });
 
-  // 2D Tone Pad (instant live updates)
+  // 2D Tone Pad
   let draggingPad = false;
   const setPad = (ev: PointerEvent) => {
     const r = tonePad.getBoundingClientRect();
@@ -702,9 +705,7 @@ function wireEvents() {
     tonePad.setPointerCapture(ev.pointerId);
     setPad(ev);
   });
-  tonePad.addEventListener('pointermove', (ev) => {
-    if (draggingPad) setPad(ev);
-  });
+  tonePad.addEventListener('pointermove', (ev) => { if (draggingPad) setPad(ev); });
   tonePad.addEventListener('pointerup', () => { draggingPad = false; });
   tonePad.addEventListener('dblclick', () => {
     currentSettings.dsp.toneX = 0;
@@ -713,12 +714,10 @@ function wireEvents() {
     pushDspLive();
   });
 
-  // Devices
   selInput.addEventListener('change', () => void applyDeviceRouting());
   selMainOut.addEventListener('change', () => void applyDeviceRouting());
   selMonOut.addEventListener('change', () => void applyDeviceRouting());
 
-  // Faders & Rotary Knobs
   wireVerticalFader('fader-gain', () => currentSettings.dsp.gainDb, (v) => { currentSettings.dsp.gainDb = v; });
   wireVerticalFader('fader-bus-a', () => currentSettings.dsp.busAGainDb, (v) => { currentSettings.dsp.busAGainDb = v; });
   wireVerticalFader('fader-bus-b', () => currentSettings.dsp.busBGainDb, (v) => { currentSettings.dsp.busBGainDb = v; });
@@ -730,8 +729,6 @@ async function bootstrap() {
   buildVuLeds();
   const initial = await invoke<InitialStatePayload>('get_initial_state');
   currentSettings = initial.settings;
-  presetsList = initial.presets;
-  iconsList = initial.iconOptions;
 
   applyThemeAndPrefs();
   populateDeviceSelects(initial.devices);
@@ -739,7 +736,6 @@ async function bootstrap() {
   wireEvents();
   requestAnimationFrame(positionTabIndicator);
 
-  // Hydrate devices once background audio scan completes (fast startup)
   await listen<DevicesReadyPayload>('devices-ready', (event) => {
     currentSettings = event.payload.settings;
     populateDeviceSelects(event.payload.devices);
