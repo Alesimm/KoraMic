@@ -326,7 +326,7 @@
                   <span class="section-title">Dinámica y ruido</span>
                 </div>
 
-                <div class="dyn-knobs">
+                <div class="dyn-knobs dyn-knobs-3">
                   <div
                     class="knob-unit sm"
                     data-guide-title="Dinámica (Compresor)"
@@ -348,7 +348,7 @@
                     data-guide-title="Umbral del gate"
                     data-guide-desc="Define a partir de qué volumen se abre el micrófono. Súbelo si se cuela tu teclado o ventilador al callar."
                   >
-                    <span class="knob-label">Umbral del gate</span>
+                    <span class="knob-label">Umbral</span>
                     <div class="rotary sm" data-knob="gateThresh" data-min="-70" data-max="-18" data-default="-48">
                       <svg class="rotary-svg" viewBox="0 0 84 84">
                         <circle class="r-track" cx="42" cy="42" r="33" />
@@ -357,6 +357,22 @@
                       <div class="r-dial" id="cap-gateThresh"><span class="r-needle"></span></div>
                     </div>
                     <span id="val-gateThresh" class="knob-val">−48 dB</span>
+                  </div>
+
+                  <div
+                    class="knob-unit sm"
+                    data-guide-title="Caída del gate (Release)"
+                    data-guide-desc="Controla cuánto tarda el Noise Gate en bajar el volumen cuando dejas de hablar (40 ms rápido a 1200 ms muy suave) para evitar cortes bruscos en las últimas sílabas."
+                  >
+                    <span class="knob-label">Caída</span>
+                    <div class="rotary sm" data-knob="gateRelease" data-min="40" data-max="1200" data-default="260">
+                      <svg class="rotary-svg" viewBox="0 0 84 84">
+                        <circle class="r-track" cx="42" cy="42" r="33" />
+                        <circle class="r-arc" id="arc-gateRelease" cx="42" cy="42" r="33" />
+                      </svg>
+                      <div class="r-dial" id="cap-gateRelease"><span class="r-needle"></span></div>
+                    </div>
+                    <span id="val-gateRelease" class="knob-val">260 ms</span>
                   </div>
                 </div>
 

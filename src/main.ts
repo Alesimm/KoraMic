@@ -20,6 +20,7 @@ interface DspParams {
   gainDb: number;
   gateEnabled: boolean;
   gateThresholdDb: number;
+  gateReleaseMs: number;
   toneX: number;
   toneY: number;
   eqBassDb: number;
@@ -389,6 +390,7 @@ function renderAllControls() {
   setKnobVisual('eqMid', d.eqMidDb, -18, 18, `${fmtSigned(d.eqMidDb)} dB`, true);
   setKnobVisual('eqHigh', d.eqHighDb, -18, 18, `${fmtSigned(d.eqHighDb)} dB`, true);
   setKnobVisual('gateThresh', d.gateThresholdDb, -70, -18, `${fmtNum(d.gateThresholdDb, 0)} dB`);
+  setKnobVisual('gateRelease', d.gateReleaseMs ?? 260, 40, 1200, `${Math.round(d.gateReleaseMs ?? 260)} ms`);
   setKnobVisual('drive', d.driveAmount, 0, 1, `${Math.round(d.driveAmount * 100)} %`);
   setKnobVisual('bassBody', d.bassBody, 0, 1, `${Math.round(d.bassBody * 100)} %`);
 
@@ -473,6 +475,7 @@ function wireRotaryKnobs() {
     eqMid: () => currentSettings.dsp.eqMidDb,
     eqHigh: () => currentSettings.dsp.eqHighDb,
     gateThresh: () => currentSettings.dsp.gateThresholdDb,
+    gateRelease: () => currentSettings.dsp.gateReleaseMs ?? 260,
     drive: () => currentSettings.dsp.driveAmount,
     bassBody: () => currentSettings.dsp.bassBody,
   };
@@ -484,6 +487,7 @@ function wireRotaryKnobs() {
     eqMid: (v) => { currentSettings.dsp.eqMidDb = v; },
     eqHigh: (v) => { currentSettings.dsp.eqHighDb = v; },
     gateThresh: (v) => { currentSettings.dsp.gateThresholdDb = v; },
+    gateRelease: (v) => { currentSettings.dsp.gateReleaseMs = v; },
     drive: (v) => { currentSettings.dsp.driveAmount = v; },
     bassBody: (v) => { currentSettings.dsp.bassBody = v; },
   };

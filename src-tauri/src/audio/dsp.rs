@@ -139,6 +139,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_gate_release_ms() -> f32 {
+    260.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DspParams {
@@ -148,6 +152,8 @@ pub struct DspParams {
     pub gain_db: f32,
     pub gate_enabled: bool,
     pub gate_threshold_db: f32,
+    #[serde(default = "default_gate_release_ms")]
+    pub gate_release_ms: f32,
     pub tone_x: f32,
     pub tone_y: f32,
     #[serde(default)]
@@ -178,6 +184,7 @@ impl Default for DspParams {
             gain_db: -1.1,
             gate_enabled: true,
             gate_threshold_db: -48.0,
+            gate_release_ms: 260.0,
             tone_x: -0.28,
             tone_y: 0.22,
             eq_bass_db: 0.0,
@@ -203,6 +210,7 @@ pub struct AtomicDspParams {
     pub gain_db: AtomicU32,
     pub gate_enabled: AtomicBool,
     pub gate_threshold_db: AtomicU32,
+    pub gate_release_ms: AtomicU32,
     pub tone_x: AtomicU32,
     pub tone_y: AtomicU32,
     pub eq_bass_db: AtomicU32,
@@ -227,6 +235,7 @@ impl AtomicDspParams {
             gain_db: AtomicU32::new(p.gain_db.to_bits()),
             gate_enabled: AtomicBool::new(p.gate_enabled),
             gate_threshold_db: AtomicU32::new(p.gate_threshold_db.to_bits()),
+            gate_release_ms: AtomicU32::new(p.gate_release_ms.to_bits()),
             tone_x: AtomicU32::new(p.tone_x.to_bits()),
             tone_y: AtomicU32::new(p.tone_y.to_bits()),
             eq_bass_db: AtomicU32::new(p.eq_bass_db.to_bits()),
@@ -250,6 +259,7 @@ impl AtomicDspParams {
         self.gain_db.store(p.gain_db.clamp(-24.0, 24.0).to_bits(), Ordering::Relaxed);
         self.gate_enabled.store(p.gate_enabled, Ordering::Relaxed);
         self.gate_threshold_db.store(p.gate_threshold_db.clamp(-70.0, -18.0).to_bits(), Ordering::Relaxed);
+        self.gate_release_ms.store(p.gate_release_ms.clamp(40.0, 1200.0).to_bits(), Ordering::Relaxed);
         self.tone_x.store(p.tone_x.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed);
         self.tone_y.store(p.tone_y.clamp(-1.0, 1.0).to_bits(), Ordering::Relaxed);
         self.eq_bass_db.store(p.eq_bass_db.clamp(-18.0, 18.0).to_bits(), Ordering::Relaxed);
@@ -273,6 +283,7 @@ impl AtomicDspParams {
             gain_db: f32::from_bits(self.gain_db.load(Ordering::Relaxed)),
             gate_enabled: self.gate_enabled.load(Ordering::Relaxed),
             gate_threshold_db: f32::from_bits(self.gate_threshold_db.load(Ordering::Relaxed)),
+            gate_release_ms: f32::from_bits(self.gate_release_ms.load(Ordering::Relaxed)),
             tone_x: f32::from_bits(self.tone_x.load(Ordering::Relaxed)),
             tone_y: f32::from_bits(self.tone_y.load(Ordering::Relaxed)),
             eq_bass_db: f32::from_bits(self.eq_bass_db.load(Ordering::Relaxed)),
@@ -321,6 +332,7 @@ pub struct VoiceProcessor {
     gate_env: f32,
     gate_gain: f32,
     gate_open: bool,
+    gate_hold_samples: u32,
     comp_env: f32,
     hpf: [Biquad; 2],
     low_shelf: [Biquad; 2],
@@ -346,6 +358,7 @@ impl VoiceProcessor {
             gate_env: 0.0,
             gate_gain: 1.0,
             gate_open: true,
+            gate_hold_samples: 0,
             comp_env: 0.0,
             hpf: [Biquad::identity(); 2],
             low_shelf: [Biquad::identity(); 2],
@@ -426,10 +439,12 @@ impl VoiceProcessor {
 
         let gate_open_thresh = db_to_linear(params.gate_threshold_db);
         let gate_close_thresh = db_to_linear(params.gate_threshold_db - 4.0);
+        let release_ms = params.gate_release_ms.clamp(40.0, 1200.0);
+        let hold_total_samples = ((release_ms * 0.25).clamp(15.0, 220.0) * 0.001 * self.sample_rate) as u32;
         let gate_env_att = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
-        let gate_env_rel = 1.0 - (-1.0 / (0.120 * self.sample_rate)).exp();
+        let gate_env_rel = 1.0 - (-1.0 / (0.012 * self.sample_rate)).exp();
         let gate_gain_att = 1.0 - (-1.0 / (0.004 * self.sample_rate)).exp();
-        let gate_gain_rel = 1.0 - (-1.0 / (0.090 * self.sample_rate)).exp();
+        let gate_gain_rel = 1.0 - (-1.0 / ((release_ms * 0.001) * self.sample_rate)).exp();
 
         let comp_amt = params.comp_amount.clamp(0.0, 1.0);
         let comp_thresh_db = -8.0 - comp_amt * 20.0;
@@ -471,20 +486,24 @@ impl VoiceProcessor {
             self.gate_env += (abs_level - self.gate_env) * env_c;
 
             if params.gate_enabled && !params.muted {
-                if self.gate_open {
-                    if self.gate_env < gate_close_thresh {
+                if self.gate_env > gate_open_thresh {
+                    self.gate_open = true;
+                    self.gate_hold_samples = hold_total_samples;
+                } else if self.gate_open && self.gate_env < gate_close_thresh {
+                    if self.gate_hold_samples > 0 {
+                        self.gate_hold_samples -= 1;
+                    } else {
                         self.gate_open = false;
                     }
-                } else if self.gate_env > gate_open_thresh {
-                    self.gate_open = true;
                 }
-                let target_g = if self.gate_open { 1.0 } else { 0.04 };
+                let target_g = if self.gate_open { 1.0 } else { 0.02 };
                 let g_c = if target_g > self.gate_gain { gate_gain_att } else { gate_gain_rel };
                 self.gate_gain += (target_g - self.gate_gain) * g_c;
                 l *= self.gate_gain;
                 r *= self.gate_gain;
             } else {
                 self.gate_open = !params.muted;
+                self.gate_hold_samples = 0;
                 self.gate_gain = 1.0;
             }
 
@@ -629,6 +648,7 @@ mod tests {
             gain_db: 0.0,
             gate_enabled: true,
             gate_threshold_db: -35.0,
+            gate_release_ms: 80.0,
             tone_x: 0.0,
             tone_y: 0.0,
             eq_bass_db: 0.0,
@@ -704,6 +724,7 @@ mod tests {
             gain_db: 0.0,
             gate_enabled: false,
             gate_threshold_db: -60.0,
+            gate_release_ms: 260.0,
             tone_x: 0.0,
             tone_y: 0.0,
             eq_bass_db: 0.0,
@@ -749,6 +770,61 @@ mod tests {
         assert!(
             rms_bright > rms_warm * 5.0,
             "Tone Pad X failed to sculpt 6kHz: warm={rms_warm}, bright={rms_bright}"
+        );
+    }
+
+    #[test]
+    fn longer_gate_release_fades_out_more_slowly() {
+        let make_params = |release_ms: f32| DspParams {
+            muted: false,
+            mono: true,
+            low_cut: false,
+            gain_db: 0.0,
+            gate_enabled: true,
+            gate_threshold_db: -30.0,
+            gate_release_ms: release_ms,
+            tone_x: 0.0,
+            tone_y: 0.0,
+            eq_bass_db: 0.0,
+            eq_mid_db: 0.0,
+            eq_high_db: 0.0,
+            comp_amount: 0.0,
+            drive_amount: 0.0,
+            bass_body: 0.0,
+            radio_mode: false,
+            limiter_enabled: false,
+            bus_b_enabled: true,
+            bus_a_gain_db: 0.0,
+            bus_b_gain_db: 0.0,
+        };
+
+        let mut fast = VoiceProcessor::new(48000.0);
+        let mut slow = VoiceProcessor::new(48000.0);
+        let p_fast = make_params(45.0);
+        let p_slow = make_params(900.0);
+
+        // Open both gates with speech-level signal
+        let mut voice_f = vec![0.2_f32; 4096];
+        let mut voice_s = vec![0.2_f32; 4096];
+        fast.process_stereo_block(&mut voice_f, &p_fast);
+        slow.process_stereo_block(&mut voice_s, &p_slow);
+
+        // Drop to quiet tail for ~180 ms then measure the fade-out level
+        let mut tail_f1 = vec![0.005_f32; 17280];
+        let mut tail_s1 = vec![0.005_f32; 17280];
+        fast.process_stereo_block(&mut tail_f1, &p_fast);
+        slow.process_stereo_block(&mut tail_s1, &p_slow);
+
+        let mut tail_f2 = vec![0.005_f32; 4096];
+        let mut tail_s2 = vec![0.005_f32; 4096];
+        let m_fast = fast.process_stereo_block(&mut tail_f2, &p_fast);
+        let m_slow = slow.process_stereo_block(&mut tail_s2, &p_slow);
+
+        assert!(
+            m_slow.output_rms > m_fast.output_rms * 2.0,
+            "Expected slow release to preserve tail longer: fast={}, slow={}",
+            m_fast.output_rms,
+            m_slow.output_rms
         );
     }
 }
