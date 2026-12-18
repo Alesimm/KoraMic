@@ -11,7 +11,7 @@ use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 use serde::{Deserialize, Serialize};
 
-use super::dsp::{linear_to_db, AtomicDspParams, VoiceProcessor};
+use super::dsp::{db_to_linear, linear_to_db, AtomicDspParams, VoiceProcessor};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -257,7 +257,7 @@ impl AudioEngine {
         let (mut main_prod, main_out_stream) = if let Some(dev) = main_dev {
             let rb = HeapRb::<f32>::new(rb_cap.max(4096));
             let (prod, cons) = rb.split();
-            let stream = build_output_stream(&dev, cons, in_sr)?;
+            let stream = build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), true)?;
             stream.play().map_err(|e| format!("No se pudo iniciar salida principal: {e}"))?;
             (Some(prod), Some(stream))
         } else {
@@ -267,7 +267,7 @@ impl AudioEngine {
         let (mut mon_prod, mon_out_stream) = if let Some(dev) = mon_dev {
             let rb = HeapRb::<f32>::new(rb_cap.max(4096));
             let (prod, cons) = rb.split();
-            let stream = build_output_stream(&dev, cons, in_sr)?;
+            let stream = build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), false)?;
             stream.play().map_err(|e| format!("No se pudo iniciar monitoreo: {e}"))?;
             (Some(prod), Some(stream))
         } else {
@@ -434,6 +434,8 @@ fn build_output_stream(
     dev: &cpal::Device,
     mut cons: ringbuf::HeapCons<f32>,
     in_sr: u32,
+    params: Arc<AtomicDspParams>,
+    is_bus_b: bool,
 ) -> Result<Stream, String> {
     let supported = dev
         .default_output_config()
@@ -461,9 +463,21 @@ fn build_output_stream(
         }
 
         if in_sr == out_sr {
-            let l = cons.try_pop().unwrap_or(0.0);
-            let r = cons.try_pop().unwrap_or(l);
-            return (l, r);
+            let l_raw = cons.try_pop().unwrap_or(0.0);
+            let r_raw = cons.try_pop().unwrap_or(l_raw);
+            let bus_gain = if is_bus_b {
+                if params.bus_b_enabled.load(Ordering::Relaxed) {
+                    db_to_linear(f32::from_bits(params.bus_b_gain_db.load(Ordering::Relaxed)))
+                } else {
+                    0.0
+                }
+            } else {
+                db_to_linear(f32::from_bits(params.bus_a_gain_db.load(Ordering::Relaxed)))
+            };
+            return (
+                (l_raw * bus_gain).clamp(-0.98, 0.98),
+                (r_raw * bus_gain).clamp(-0.98, 0.98),
+            );
         }
 
         while frac_pos >= 1.0 {
@@ -474,9 +488,20 @@ fn build_output_stream(
             frac_pos -= 1.0;
         }
         let t = frac_pos as f32;
-        let l = cur_l + (next_l - cur_l) * t;
-        let r = cur_r + (next_r - cur_r) * t;
+        let mut l = cur_l + (next_l - cur_l) * t;
+        let mut r = cur_r + (next_r - cur_r) * t;
         frac_pos += ratio;
+        let bus_gain = if is_bus_b {
+            if params.bus_b_enabled.load(Ordering::Relaxed) {
+                db_to_linear(f32::from_bits(params.bus_b_gain_db.load(Ordering::Relaxed)))
+            } else {
+                0.0
+            }
+        } else {
+            db_to_linear(f32::from_bits(params.bus_a_gain_db.load(Ordering::Relaxed)))
+        };
+        l = (l * bus_gain).clamp(-0.98, 0.98);
+        r = (r * bus_gain).clamp(-0.98, 0.98);
         (l, r)
     };
 

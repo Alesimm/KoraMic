@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="44" y="44" width="936" height="936" rx="196" fill="#181B20" stroke="#343A46" stroke-width="12"/>
+  <!-- Top technical header strip -->
+  <rect x="136" y="130" width="144" height="20" rx="10" fill="#C9453E"/>
+  <rect x="744" y="130" width="144" height="20" rx="10" fill="#3B4250"/>
+  <!-- Stencil split K -->
+  <rect x="236" y="236" width="124" height="248" rx="16" fill="#EFECE4"/>
+  <rect x="236" y="528" width="124" height="260" rx="16" fill="#EFECE4"/>
+  <polygon points="416,490 670,236 802,236 538,498" fill="#EFECE4"/>
+  <polygon points="464,536 568,536 804,788 670,788" fill="#EFECE4"/>
+  <!-- Vermilion acoustic accent square -->
+  <rect x="236" y="494" width="124" height="24" rx="6" fill="#C9453E"/>
+</svg>

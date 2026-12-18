@@ -9,8 +9,8 @@ TAURI = ROOT / "src-tauri" / "icons"
 VARIANTS = TAURI / "variants"
 ICO_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 
-IDS = ["hw-dial", "monolith-grille", "swiss-signal", "kora-aperture"]
-DEFAULT_ID = "hw-dial"
+IDS = ["kora-steel", "kora-fader", "kora-brass", "kora-stencil", "kora-aperture"]
+DEFAULT_ID = "kora-steel"
 
 VARIANTS.mkdir(parents=True, exist_ok=True)
 
@@ -23,7 +23,6 @@ for icon_id in IDS:
     src_1024.unlink(missing_ok=True)
     print(f"Packed {icon_id}.ico")
 
-# Update Tauri default app icons from DEFAULT_ID
 def_img = Image.open(ASSETS / f"{DEFAULT_ID}.png").convert("RGBA")
 def_img.resize((32, 32), Image.Resampling.LANCZOS).save(TAURI / "32x32.png")
 def_img.resize((128, 128), Image.Resampling.LANCZOS).save(TAURI / "128x128.png")

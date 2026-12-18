@@ -19,22 +19,20 @@ KoraMic es una alternativa moderna, abierta y ultraligera a consolas complejas c
 
 ---
 
-## Qué incluye este primer prototipo (`v0.1.0`)
+## Qué incluye `v0.2.0` (Consola Nativa de Estudio)
 
-1. **Medidor visual por colores + estado claro**:
-   - **Gris**: Silencio / bajo nivel.
-   - **Esmeralda (`-28` a `-6 dB`)**: Punto dulce para Discord y llamadas.
-   - **Ámbar (`-6` a `-1 dB`)**: Fuerte, cerca del límite.
-   - **Rojo Coral (`>= -1 dB`)**: ¡Saturando! Con limitador automático a `-0.5 dBFS` y aviso de pico.
-2. **Controles esenciales siempre a la vista**:
-   - `Silenciar (Mute)`, `Escucharme (Monitoreo)`, `Mono`, `Ganancia Principal (-24 a +24 dB)` y **Pad 2D de Color y Tono** (`Cálido ↔ Brillante` / `Suave ↔ Presencia`).
-   - **5 Presets en 1 clic**: *Mi Voz (Cálida)*, *Natural*, *Discord / Gaming*, *Reunión Clara* y *Radio Estudio*.
-3. **Paneles desplegables secundarios**:
-   - **Limpieza y Control Dinámico**: Noise Gate ajustable, Filtro Anti-Retumbo (80 Hz), Compresor Vocal y Limitador Anti-Saturación.
-   - **Laboratorio Experimental**: Calidez Armónica (*Tube Drive*), Cuerpo Sub-Grave (95 Hz) y Modo Radio / Comms.
-   - **4 Opciones de Ícono vectoriales intercambiables** en vivo (*Hardware Dial*, *Monolith Grille*, *Swiss VU* y *Kora Architectural*), renderizados en SVG con `resvg`.
-4. **Modo Ligero ("Solo Rust")**:
-   - Pulsa **Modo Ligero** o cierra la ventana (`X`): la interfaz web se destruye por completo para liberar memoria y tu micrófono sigue procesándose en la bandeja del sistema.
+1. **Interfaz de Consola Horizontal sin scroll ni barra de navegador (`980 × 568`)**:
+   - Ventana sin bordes de Windows/Edge (`decorations: false`) con barra de título metálica propia, perillas rotatorias táctiles, faders verticales con lectura digital en dB y vúmetro vertical LED de 24 segmentos + pantalla LCD dual `IN / OUT`.
+2. **Doble Bus Independiente (`Bus A · Monitor` + `Bus B · KoraBus`)**:
+   - **Bus A (Monitor):** tus auriculares con fader y botón `▸ A` para escucharte en vivo al calibrar tu voz.
+   - **Bus B (KoraBus):** salida virtual dedicada hacia Discord, OBS o juegos con volumen independiente (`▸ B`) para mantener tu micrófono físico separado y limpio.
+3. **Procesamiento DSP en Rust puro (`cpal` + `ringbuf` lock-free)**:
+   - **Pad 2D de Color y Tono** (`Cálido ↔ Brillo` / `Suave ↔ Presencia`), **Ecualizador de 3 bandas** (`Graves`, `Medios`, `Agudos`), **Compresor / Dinámica**, **Noise Gate** con umbral ajustable, **Filtro Anti-Retumbo (HPF 80 Hz)**, **Limitador `-0.5 dBFS`** y **Laboratorio Experimental** (*Tube Drive*, *Sub-Grave* y *Modo Radio*).
+   - **5 Presets en 1 clic**: *MI VOZ*, *NATURAL*, *DISCORD*, *REUNIÓN* y *RADIO*.
+4. **Instancia única + Modo Ligero ("Solo Rust")**:
+   - Protección nativa `single-instance`: si KoraMic está corriendo en la bandeja del sistema y lo vuelves a abrir desde el Escritorio, despierta la ventana existente sin duplicar procesos ni íconos.
+   - Al pulsar **TRAY** o **✕**, destruye el WebView por completo y deja solo el motor nativo de Rust (~6 MB privados).
+5. **5 Íconos vectoriales con la "K" de Kora** intercambiables en vivo (*Kora Steel*, *Kora Fader*, *Kora Brass*, *Kora Stencil* y *Kora Slate*).
 
 ---
 

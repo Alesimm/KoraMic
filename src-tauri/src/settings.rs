@@ -37,10 +37,8 @@ impl Default for AppSettings {
             monitor_output_device: "default".to_string(),
             monitor_enabled: false,
             active_preset: "my-voice".to_string(),
-            icon_option: "hw-dial".to_string(),
-            dsp: preset_by_id("my-voice")
-                .map(|p| p.dsp)
-                .unwrap_or_default(),
+            icon_option: "kora-steel".to_string(),
+            dsp: preset_by_id("my-voice").map(|p| p.dsp).unwrap_or_default(),
         }
     }
 }
@@ -49,28 +47,34 @@ pub fn builtin_presets() -> Vec<PresetDef> {
     vec![
         PresetDef {
             id: "my-voice".to_string(),
-            name: "Mi Voz (Cálida)".to_string(),
-            subtitle: "Migrado y mejorado desde tu perfil real (cálido, presente, sin picos)".to_string(),
+            name: "MI VOZ".to_string(),
+            subtitle: "Migrado desde tu perfil real (cálido, presente, sin picos)".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
                 low_cut: true,
-                gain_db: -1.15,
+                gain_db: -1.1,
                 gate_enabled: true,
                 gate_threshold_db: -48.0,
-                tone_x: -0.283,
-                tone_y: 0.216,
+                tone_x: -0.28,
+                tone_y: 0.22,
+                eq_bass_db: 0.5,
+                eq_mid_db: 0.0,
+                eq_high_db: 0.5,
                 comp_amount: 0.40,
                 drive_amount: 0.08,
                 bass_body: 0.14,
                 radio_mode: false,
                 limiter_enabled: true,
+                bus_b_enabled: true,
+                bus_a_gain_db: 0.0,
+                bus_b_gain_db: 0.0,
             },
         },
         PresetDef {
             id: "natural".to_string(),
-            name: "Natural".to_string(),
-            subtitle: "Transparente con filtro anti-retumbo y limitador de seguridad".to_string(),
+            name: "NATURAL".to_string(),
+            subtitle: "Transparente con filtro anti-retumbo y limitador".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -80,17 +84,23 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gate_threshold_db: -52.0,
                 tone_x: 0.0,
                 tone_y: 0.0,
+                eq_bass_db: 0.0,
+                eq_mid_db: 0.0,
+                eq_high_db: 0.0,
                 comp_amount: 0.10,
                 drive_amount: 0.0,
                 bass_body: 0.0,
                 radio_mode: false,
                 limiter_enabled: true,
+                bus_b_enabled: true,
+                bus_a_gain_db: 0.0,
+                bus_b_gain_db: 0.0,
             },
         },
         PresetDef {
             id: "discord".to_string(),
-            name: "Discord / Gaming".to_string(),
-            subtitle: "Gate firme contra teclado + voz clara por encima del juego".to_string(),
+            name: "DISCORD".to_string(),
+            subtitle: "Gate firme contra teclado + claridad en partidas".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -100,17 +110,23 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gate_threshold_db: -42.0,
                 tone_x: 0.15,
                 tone_y: 0.42,
+                eq_bass_db: -1.0,
+                eq_mid_db: 1.8,
+                eq_high_db: 1.2,
                 comp_amount: 0.52,
                 drive_amount: 0.05,
                 bass_body: 0.10,
                 radio_mode: false,
                 limiter_enabled: true,
+                bus_b_enabled: true,
+                bus_a_gain_db: 0.0,
+                bus_b_gain_db: 0.0,
             },
         },
         PresetDef {
             id: "meeting".to_string(),
-            name: "Reunión Clara".to_string(),
-            subtitle: "Nivel constante, menos graves molestos y máxima inteligibilidad".to_string(),
+            name: "REUNIÓN".to_string(),
+            subtitle: "Nivel constante y máxima inteligibilidad vocal".to_string(),
             dsp: DspParams {
                 muted: false,
                 mono: true,
@@ -120,16 +136,22 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gate_threshold_db: -46.0,
                 tone_x: 0.25,
                 tone_y: 0.35,
+                eq_bass_db: -2.0,
+                eq_mid_db: 2.0,
+                eq_high_db: 1.0,
                 comp_amount: 0.45,
                 drive_amount: 0.0,
                 bass_body: 0.0,
                 radio_mode: false,
                 limiter_enabled: true,
+                bus_b_enabled: true,
+                bus_a_gain_db: 0.0,
+                bus_b_gain_db: 0.0,
             },
         },
         PresetDef {
             id: "radio".to_string(),
-            name: "Radio Estudio".to_string(),
+            name: "RADIO".to_string(),
             subtitle: "Cuerpo profundo, calidez armónica y compresión broadcast".to_string(),
             dsp: DspParams {
                 muted: false,
@@ -140,11 +162,17 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 gate_threshold_db: -45.0,
                 tone_x: -0.35,
                 tone_y: 0.30,
+                eq_bass_db: 3.2,
+                eq_mid_db: -0.8,
+                eq_high_db: 1.8,
                 comp_amount: 0.68,
                 drive_amount: 0.28,
                 bass_body: 0.42,
                 radio_mode: false,
                 limiter_enabled: true,
+                bus_b_enabled: true,
+                bus_a_gain_db: 0.0,
+                bus_b_gain_db: 0.0,
             },
         },
     ]
@@ -163,9 +191,15 @@ pub fn load_or_init_settings(devices: &DeviceList) -> AppSettings {
     if let Some(path) = config_path() {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
-                let valid_icons = ["hw-dial", "monolith-grille", "swiss-signal", "kora-aperture"];
+                let valid_icons = [
+                    "kora-steel",
+                    "kora-fader",
+                    "kora-brass",
+                    "kora-stencil",
+                    "kora-aperture",
+                ];
                 if !valid_icons.contains(&parsed.icon_option.as_str()) {
-                    parsed.icon_option = "hw-dial".to_string();
+                    parsed.icon_option = "kora-steel".to_string();
                     let _ = save_settings(&parsed);
                 }
                 return parsed;
@@ -173,7 +207,6 @@ pub fn load_or_init_settings(devices: &DeviceList) -> AppSettings {
         }
     }
 
-    // Smart first-launch defaults based on detected hardware
     let mut settings = AppSettings::default();
     if let Some(hyperx) = devices
         .inputs
@@ -187,7 +220,7 @@ pub fn load_or_init_settings(devices: &DeviceList) -> AppSettings {
 
     if let Some(virt) = devices.outputs.iter().find(|d| {
         let l = d.name.to_lowercase();
-        l.contains("cable input") || l.contains("voicemeeter input")
+        l.contains("koramic") || l.contains("korabus") || l.contains("cable input") || l.contains("voicemeeter input")
     }) {
         settings.main_output_device = virt.name.clone();
     }

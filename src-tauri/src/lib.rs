@@ -50,24 +50,29 @@ struct AppState {
 fn icon_catalog() -> Vec<IconOptionInfo> {
     vec![
         IconOptionInfo {
-            id: "hw-dial".to_string(),
-            name: "Hardware Dial".to_string(),
-            subtitle: "Aluminio anodizado + dial físico naranja (estilo Braun)".to_string(),
+            id: "kora-steel".to_string(),
+            name: "Kora Steel".to_string(),
+            subtitle: "Acero cepillado oscuro, K maquinada y marca naranja".to_string(),
         },
         IconOptionInfo {
-            id: "monolith-grille".to_string(),
-            name: "Monolith Grille".to_string(),
-            subtitle: "Titanio oscuro cepillado con rejilla acústica y LED".to_string(),
+            id: "kora-fader".to_string(),
+            name: "Kora Fader".to_string(),
+            subtitle: "K formada con fader físico de consola analógica".to_string(),
         },
         IconOptionInfo {
-            id: "swiss-signal".to_string(),
-            name: "Swiss VU".to_string(),
-            subtitle: "Vúmetro analógico editorial en hueso, carbón y bermellón".to_string(),
+            id: "kora-brass".to_string(),
+            name: "Kora Brass".to_string(),
+            subtitle: "Carbón rústico con K en latón satinado de estudio".to_string(),
+        },
+        IconOptionInfo {
+            id: "kora-stencil".to_string(),
+            name: "Kora Stencil".to_string(),
+            subtitle: "K técnica tipo esténcil broadcast con corte bermellón".to_string(),
         },
         IconOptionInfo {
             id: "kora-aperture".to_string(),
-            name: "Kora Architectural".to_string(),
-            subtitle: "Monograma K geométrico en pizarra, marfil y cobre".to_string(),
+            name: "Kora Slate".to_string(),
+            subtitle: "K geométrica arquitectónica en pizarra, marfil y cobre".to_string(),
         },
     ]
 }
@@ -85,7 +90,6 @@ fn resolve_icon_ico_path(app: &AppHandle, option_id: &str) -> Option<PathBuf> {
         candidates.push(res_dir.join("icons").join("variants").join(&filename));
         candidates.push(res_dir.join(&filename));
     }
-    // Dev fallback
     candidates.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("icons")
@@ -123,9 +127,10 @@ fn show_or_recreate_main_window(app: &AppHandle) {
 
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("KoraMic")
-        .inner_size(500.0, 780.0)
-        .min_inner_size(430.0, 640.0)
-        .resizable(true)
+        .inner_size(980.0, 568.0)
+        .min_inner_size(960.0, 556.0)
+        .resizable(false)
+        .decorations(false)
         .center();
 
     if let Ok(win) = builder.build() {
@@ -218,9 +223,13 @@ fn apply_preset(state: tauri::State<'_, AppState>, preset_id: String) -> Result<
     let preset = preset_by_id(&preset_id)
         .ok_or_else(|| format!("Preset '{preset_id}' no encontrado"))?;
     let mut new_dsp = preset.dsp;
-    // Preserve current mute state when switching presets
-    let was_muted = state.settings.lock().dsp.muted;
-    new_dsp.muted = was_muted;
+    {
+        let s = state.settings.lock();
+        new_dsp.muted = s.dsp.muted;
+        new_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
+        new_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
+        new_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
+    }
 
     state.engine.params.update(&new_dsp);
     {
@@ -253,7 +262,6 @@ fn set_app_icon(
     }
     apply_window_and_tray_icon(&app, &option_id);
 
-    // Best-effort update of Desktop shortcut icon if present
     #[cfg(target_os = "windows")]
     if let Some(ico_path) = resolve_icon_ico_path(&app, &option_id) {
         let script = format!(
@@ -277,8 +285,34 @@ fn set_app_icon(
 #[tauri::command]
 fn minimize_to_tray(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
-        // Destroying the WebviewWindow frees WebView2 RAM while Rust engine stays alive
         win.destroy().map_err(|e| format!("No se pudo pasar a bandeja: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn window_minimize(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.minimize().map_err(|e| format!("No se pudo minimizar: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle, state: tauri::State<'_, AppState>) {
+    state.is_quitting.store(true, Ordering::SeqCst);
+    state.engine.stop();
+    app.exit(0);
+}
+
+#[tauri::command]
+fn open_windows_sound_panel() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("control")
+            .args(["mmsys.cpl", "sounds"])
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el panel de sonido: {e}"))?;
     }
     Ok(())
 }
@@ -307,6 +341,10 @@ pub fn run() {
     };
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // Wake existing background instance instead of spawning duplicate tray icons
+            show_or_recreate_main_window(app);
+        }))
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
@@ -317,15 +355,18 @@ pub fn run() {
             reset_clip,
             set_app_icon,
             minimize_to_tray,
+            window_minimize,
+            quit_app,
+            open_windows_sound_panel,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            let open_item = MenuItem::with_id(&handle, "open", "Abrir KoraMic", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(&handle, "open", "Abrir Consola KoraMic", true, None::<&str>)?;
             let mute_item = CheckMenuItem::with_id(
                 &handle,
                 "toggle_mute",
-                "Silenciar micrófono",
+                "Silenciar micrófono (MUTE)",
                 true,
                 initial_settings.dsp.muted,
                 None::<&str>,
@@ -333,7 +374,7 @@ pub fn run() {
             let mon_item = CheckMenuItem::with_id(
                 &handle,
                 "toggle_monitor",
-                "Escucharme (Monitoreo)",
+                "Escucharme (Bus A)",
                 true,
                 initial_settings.monitor_enabled,
                 None::<&str>,
@@ -345,7 +386,7 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::with_id("koramic-tray")
                 .menu(&menu)
-                .tooltip("KoraMic — Motor de voz activo")
+                .tooltip("KoraMic — Motor Rust activo")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
                     let state = app.state::<AppState>();
@@ -420,7 +461,7 @@ pub fn run() {
 
             apply_window_and_tray_icon(&handle, &initial_settings.icon_option);
 
-            // Background meter broadcaster: emits ~30 FPS ONLY while main window exists
+            // Emit 30 FPS meter snapshots ONLY while main WebviewWindow exists
             let meter_app = handle.clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(Duration::from_millis(33));
@@ -439,7 +480,6 @@ pub fn run() {
         if let RunEvent::ExitRequested { api, .. } = event {
             let state = app_handle.state::<AppState>();
             if !state.is_quitting.load(Ordering::SeqCst) {
-                // Keep Rust audio engine alive in system tray with zero WebView overhead
                 api.prevent_exit();
             }
         }

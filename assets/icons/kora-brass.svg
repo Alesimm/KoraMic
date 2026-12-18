@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="charcoal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#201D1A"/>
+      <stop offset="100%" stop-color="#110F0D"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#DFC186"/>
+      <stop offset="50%" stop-color="#C59B57"/>
+      <stop offset="100%" stop-color="#9A7437"/>
+    </linearGradient>
+  </defs>
+  <rect x="44" y="44" width="936" height="936" rx="196" fill="url(#charcoal)" stroke="#473B2B" stroke-width="12"/>
+  <rect x="92" y="92" width="840" height="840" rx="154" fill="none" stroke="#C59B57" stroke-opacity="0.28" stroke-width="5"/>
+  <!-- Subtle engraved ticks on right edge -->
+  <rect x="822" y="256" width="44" height="10" rx="5" fill="#C59B57" opacity="0.5"/>
+  <rect x="838" y="336" width="28" height="10" rx="5" fill="#C59B57" opacity="0.35"/>
+  <rect x="822" y="507" width="44" height="10" rx="5" fill="#C59B57" opacity="0.65"/>
+  <rect x="838" y="678" width="28" height="10" rx="5" fill="#C59B57" opacity="0.35"/>
+  <rect x="822" y="758" width="44" height="10" rx="5" fill="#C59B57" opacity="0.5"/>
+  <!-- Satin Brass K -->
+  <rect x="248" y="216" width="118" height="592" rx="14" fill="url(#brass)"/>
+  <polygon points="396,512 652,216 774,216 530,506 782,808 654,808 396,512" fill="url(#brass)"/>
+</svg>
