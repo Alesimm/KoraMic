@@ -31,6 +31,8 @@ interface DspParams {
   bassBody: number;
   radioMode: boolean;
   limiterEnabled: boolean;
+  rnnoiseEnabled: boolean;
+  rnnoiseAmount: number;
   busBEnabled: boolean;
   busAGainDb: number;
   busBGainDb: number;
@@ -169,6 +171,7 @@ const btnLowcut = el<HTMLButtonElement>('btn-lowcut');
 const btnMute = el<HTMLButtonElement>('btn-mute');
 const btnGateToggle = el<HTMLButtonElement>('btn-gate-toggle');
 const btnLimiterToggle = el<HTMLButtonElement>('btn-limiter-toggle');
+const btnRnnoiseToggle = el<HTMLButtonElement>('btn-rnnoise-toggle');
 const btnRadioToggle = el<HTMLButtonElement>('btn-radio-toggle');
 
 const tonePad = el<HTMLDivElement>('tone-pad');
@@ -398,6 +401,7 @@ function renderAllControls() {
 
   btnGateToggle.setAttribute('aria-checked', String(d.gateEnabled));
   btnLimiterToggle.setAttribute('aria-checked', String(d.limiterEnabled));
+  btnRnnoiseToggle.setAttribute('aria-checked', String(Boolean(d.rnnoiseEnabled)));
   btnRadioToggle.setAttribute('aria-checked', String(d.radioMode));
 
   updateToneVisual(d.toneX, d.toneY);
@@ -806,6 +810,7 @@ function wireEvents() {
   btnMute.addEventListener('click', () => { currentSettings.dsp.muted = !currentSettings.dsp.muted; renderAllControls(); pushDspLive(currentSettings.activePreset); });
   btnGateToggle.addEventListener('click', () => { currentSettings.dsp.gateEnabled = !currentSettings.dsp.gateEnabled; renderAllControls(); pushDspLive(); });
   btnLimiterToggle.addEventListener('click', () => { currentSettings.dsp.limiterEnabled = !currentSettings.dsp.limiterEnabled; renderAllControls(); pushDspLive(); });
+  btnRnnoiseToggle.addEventListener('click', () => { currentSettings.dsp.rnnoiseEnabled = !currentSettings.dsp.rnnoiseEnabled; renderAllControls(); pushDspLive(); });
   btnRadioToggle.addEventListener('click', () => { currentSettings.dsp.radioMode = !currentSettings.dsp.radioMode; renderAllControls(); pushDspLive(); });
 
   // 2D Tone Pad

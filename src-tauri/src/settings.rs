@@ -90,6 +90,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bass_body: 0.14,
                 radio_mode: false,
                 limiter_enabled: true,
+                rnnoise_enabled: false,
+                rnnoise_amount: 0.85,
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
@@ -117,6 +119,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bass_body: 0.0,
                 radio_mode: false,
                 limiter_enabled: true,
+                rnnoise_enabled: false,
+                rnnoise_amount: 0.70,
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
@@ -144,6 +148,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bass_body: 0.10,
                 radio_mode: false,
                 limiter_enabled: true,
+                rnnoise_enabled: true,
+                rnnoise_amount: 0.90,
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
@@ -171,6 +177,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bass_body: 0.0,
                 radio_mode: false,
                 limiter_enabled: true,
+                rnnoise_enabled: true,
+                rnnoise_amount: 0.80,
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
@@ -198,6 +206,8 @@ pub fn builtin_presets() -> Vec<PresetDef> {
                 bass_body: 0.48,
                 radio_mode: false,
                 limiter_enabled: true,
+                rnnoise_enabled: false,
+                rnnoise_amount: 0.80,
                 bus_b_enabled: true,
                 bus_a_gain_db: 0.0,
                 bus_b_gain_db: 0.0,
@@ -250,10 +260,10 @@ pub fn apply_smart_device_defaults(settings: &mut AppSettings, devices: &DeviceL
     if settings.main_output_device == "none" {
         if let Some(virt) = devices.outputs.iter().find(|d| {
             let l = d.name.to_lowercase();
-            l.contains("koramic")
-                || l.contains("korabus")
+            l.contains("korabus")
+                || l.contains("kora mic")
                 || l.contains("cable input")
-                || l.contains("voicemeeter input")
+                || l.contains("vb-audio virtual cable")
         }) {
             settings.main_output_device = virt.name.clone();
         }

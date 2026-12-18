@@ -114,7 +114,14 @@ impl AtomicMeters {
 
 fn is_virtual_name(name: &str) -> bool {
     let lower = name.to_lowercase();
-    lower.contains("voicemeeter") || lower.contains("cable") || lower.contains("virtual")
+    lower.contains("korabus")
+        || lower.contains("kora mic")
+        || lower.contains("vb-audio")
+        || lower.contains("cable")
+        || lower.contains("virtual")
+        || lower.contains("voicemeeter")
+        || lower.contains("sonar")
+        || lower.contains("wave link")
 }
 
 pub fn list_devices() -> DeviceList {

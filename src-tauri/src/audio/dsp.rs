@@ -2,6 +2,7 @@
 
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use nnnoiseless::DenoiseState;
 use serde::{Deserialize, Serialize};
 
 /// Second-order IIR Biquad filter (Direct Form II Transposed).
@@ -143,6 +144,10 @@ fn default_gate_release_ms() -> f32 {
     260.0
 }
 
+fn default_rnnoise_amount() -> f32 {
+    0.85
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DspParams {
@@ -167,6 +172,10 @@ pub struct DspParams {
     pub bass_body: f32,
     pub radio_mode: bool,
     pub limiter_enabled: bool,
+    #[serde(default)]
+    pub rnnoise_enabled: bool,
+    #[serde(default = "default_rnnoise_amount")]
+    pub rnnoise_amount: f32,
     #[serde(default = "default_true")]
     pub bus_b_enabled: bool,
     #[serde(default)]
@@ -195,6 +204,8 @@ impl Default for DspParams {
             bass_body: 0.12,
             radio_mode: false,
             limiter_enabled: true,
+            rnnoise_enabled: false,
+            rnnoise_amount: 0.85,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -221,6 +232,8 @@ pub struct AtomicDspParams {
     pub bass_body: AtomicU32,
     pub radio_mode: AtomicBool,
     pub limiter_enabled: AtomicBool,
+    pub rnnoise_enabled: AtomicBool,
+    pub rnnoise_amount: AtomicU32,
     pub bus_b_enabled: AtomicBool,
     pub bus_a_gain_db: AtomicU32,
     pub bus_b_gain_db: AtomicU32,
@@ -246,6 +259,8 @@ impl AtomicDspParams {
             bass_body: AtomicU32::new(p.bass_body.to_bits()),
             radio_mode: AtomicBool::new(p.radio_mode),
             limiter_enabled: AtomicBool::new(p.limiter_enabled),
+            rnnoise_enabled: AtomicBool::new(p.rnnoise_enabled),
+            rnnoise_amount: AtomicU32::new(p.rnnoise_amount.to_bits()),
             bus_b_enabled: AtomicBool::new(p.bus_b_enabled),
             bus_a_gain_db: AtomicU32::new(p.bus_a_gain_db.to_bits()),
             bus_b_gain_db: AtomicU32::new(p.bus_b_gain_db.to_bits()),
@@ -270,6 +285,8 @@ impl AtomicDspParams {
         self.bass_body.store(p.bass_body.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.radio_mode.store(p.radio_mode, Ordering::Relaxed);
         self.limiter_enabled.store(p.limiter_enabled, Ordering::Relaxed);
+        self.rnnoise_enabled.store(p.rnnoise_enabled, Ordering::Relaxed);
+        self.rnnoise_amount.store(p.rnnoise_amount.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.bus_b_enabled.store(p.bus_b_enabled, Ordering::Relaxed);
         self.bus_a_gain_db.store(p.bus_a_gain_db.clamp(-24.0, 12.0).to_bits(), Ordering::Relaxed);
         self.bus_b_gain_db.store(p.bus_b_gain_db.clamp(-24.0, 12.0).to_bits(), Ordering::Relaxed);
@@ -294,6 +311,8 @@ impl AtomicDspParams {
             bass_body: f32::from_bits(self.bass_body.load(Ordering::Relaxed)),
             radio_mode: self.radio_mode.load(Ordering::Relaxed),
             limiter_enabled: self.limiter_enabled.load(Ordering::Relaxed),
+            rnnoise_enabled: self.rnnoise_enabled.load(Ordering::Relaxed),
+            rnnoise_amount: f32::from_bits(self.rnnoise_amount.load(Ordering::Relaxed)),
             bus_b_enabled: self.bus_b_enabled.load(Ordering::Relaxed),
             bus_a_gain_db: f32::from_bits(self.bus_a_gain_db.load(Ordering::Relaxed)),
             bus_b_gain_db: f32::from_bits(self.bus_b_gain_db.load(Ordering::Relaxed)),
@@ -347,6 +366,13 @@ pub struct VoiceProcessor {
     last_tone_y: f32,
     last_eq: [f32; 3],
     last_bass_body: f32,
+    // Neural noise suppression (RNNoise / nnnoiseless, 48 kHz mono, 480-sample frames)
+    denoiser: Box<DenoiseState<'static>>,
+    rnnoise_in: [f32; DenoiseState::FRAME_SIZE],
+    rnnoise_out: [f32; DenoiseState::FRAME_SIZE],
+    rnnoise_pos: usize,
+    rnnoise_read_pos: usize,
+    rnnoise_ready: bool,
 }
 
 impl VoiceProcessor {
@@ -373,6 +399,12 @@ impl VoiceProcessor {
             last_tone_y: f32::NEG_INFINITY,
             last_eq: [f32::NEG_INFINITY; 3],
             last_bass_body: f32::NEG_INFINITY,
+            denoiser: DenoiseState::new(),
+            rnnoise_in: [0.0; DenoiseState::FRAME_SIZE],
+            rnnoise_out: [0.0; DenoiseState::FRAME_SIZE],
+            rnnoise_pos: 0,
+            rnnoise_read_pos: 0,
+            rnnoise_ready: false,
         };
         for ch in 0..2 {
             proc.hpf[ch].set_highpass(sr, 80.0, 0.707);
@@ -475,6 +507,41 @@ impl VoiceProcessor {
             if params.low_cut {
                 l = self.hpf[0].process(l);
                 r = self.hpf[1].process(r);
+            }
+
+            // Neural noise suppression (RNNoise / nnnoiseless at 48 kHz)
+            if params.rnnoise_enabled && (self.sample_rate - 48000.0).abs() < 100.0 && !params.muted {
+                let wet = params.rnnoise_amount.clamp(0.0, 1.0);
+                let dry_mono = 0.5 * (l + r);
+                self.rnnoise_in[self.rnnoise_pos] = (dry_mono * 32768.0).clamp(-32768.0, 32767.0);
+                self.rnnoise_pos += 1;
+
+                let clean = if self.rnnoise_ready {
+                    let s = self.rnnoise_out[self.rnnoise_read_pos] / 32768.0;
+                    self.rnnoise_read_pos += 1;
+                    if self.rnnoise_read_pos >= DenoiseState::FRAME_SIZE {
+                        self.rnnoise_read_pos = 0;
+                    }
+                    s
+                } else {
+                    dry_mono
+                };
+
+                if self.rnnoise_pos >= DenoiseState::FRAME_SIZE {
+                    self.rnnoise_pos = 0;
+                    self.denoiser
+                        .process_frame(&mut self.rnnoise_out, &self.rnnoise_in);
+                    self.rnnoise_read_pos = 0;
+                    self.rnnoise_ready = true;
+                }
+
+                let mixed = dry_mono * (1.0 - wet) + clean * wet;
+                l = mixed;
+                r = mixed;
+            } else if self.rnnoise_ready || self.rnnoise_pos > 0 {
+                self.rnnoise_pos = 0;
+                self.rnnoise_read_pos = 0;
+                self.rnnoise_ready = false;
             }
 
             self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
@@ -659,6 +726,8 @@ mod tests {
             bass_body: 0.0,
             radio_mode: false,
             limiter_enabled: true,
+            rnnoise_enabled: false,
+            rnnoise_amount: 0.85,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -735,6 +804,8 @@ mod tests {
             bass_body: 0.0,
             radio_mode: false,
             limiter_enabled: false,
+            rnnoise_enabled: false,
+            rnnoise_amount: 0.85,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -793,6 +864,8 @@ mod tests {
             bass_body: 0.0,
             radio_mode: false,
             limiter_enabled: false,
+            rnnoise_enabled: false,
+            rnnoise_amount: 0.85,
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
@@ -825,6 +898,46 @@ mod tests {
             "Expected slow release to preserve tail longer: fast={}, slow={}",
             m_fast.output_rms,
             m_slow.output_rms
+        );
+    }
+
+    #[test]
+    fn rnnoise_is_stable_and_attenuates_noise() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let params = DspParams {
+            muted: false,
+            mono: true,
+            low_cut: false,
+            gain_db: 0.0,
+            gate_enabled: false,
+            rnnoise_enabled: true,
+            rnnoise_amount: 1.0,
+            comp_amount: 0.0,
+            drive_amount: 0.0,
+            bass_body: 0.0,
+            tone_x: 0.0,
+            tone_y: 0.0,
+            eq_bass_db: 0.0,
+            eq_mid_db: 0.0,
+            eq_high_db: 0.0,
+            limiter_enabled: true,
+            ..Default::default()
+        };
+
+        let mut buf = vec![0.0_f32; 480 * 2 * 6];
+        for i in 0..(480 * 6) {
+            let n = (((i * 1103515245_usize + 12345) & 0x7fff) as f32 / 32768.0 - 0.5) * 0.025;
+            buf[i * 2] = n;
+            buf[i * 2 + 1] = n;
+        }
+        let m = proc.process_stereo_block(&mut buf, &params);
+        assert!(m.output_rms.is_finite());
+        assert!(buf.iter().all(|v| v.is_finite()));
+        assert!(
+            m.output_rms < m.input_rms,
+            "Expected RNNoise to reduce hiss: in={}, out={}",
+            m.input_rms,
+            m.output_rms
         );
     }
 }
