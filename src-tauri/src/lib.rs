@@ -526,6 +526,41 @@ fn list_running_processes_lower() -> String {
 }
 
 #[tauri::command]
+fn list_running_apps() -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let skip = [
+        "system", "idle", "svchost.exe", "csrss.exe", "wininit.exe", "services.exe",
+        "lsass.exe", "smss.exe", "winlogon.exe", "dwm.exe", "conhost.exe", "fontdrvhost.exe",
+        "sihost.exe", "taskhostw.exe", "explorer.exe", "runtimebroker.exe", "ctfmon.exe",
+        "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe",
+        "msedgewebview2.exe", "koramic.exe", "tasklist.exe", "registry", "memory compression",
+        "audiodg.exe", "spoolsv.exe", "dllhost.exe", "wmiprvse.exe", "textinputhost.exe",
+        "securityhealthservice.exe", "securityhealthsystray.exe", "smartscreen.exe",
+        "systemsettings.exe", "applicationframehost.exe", "widgetservice.exe", "widgets.exe",
+        "lockapp.exe", "searchindexer.exe", "powershell.exe", "cmd.exe", "pwsh.exe",
+    ];
+    for line in list_running_processes_lower().lines() {
+        let trimmed = line.trim();
+        if let Some(first) = trimmed.split(',').next() {
+            let exe = first.trim_matches('"').trim();
+            if exe.ends_with(".exe") && !skip.contains(&exe) && exe.len() > 4 {
+                seen.insert(exe.to_string());
+            }
+        }
+    }
+    seen.into_iter().take(48).collect()
+}
+
+#[tauri::command]
+fn set_hotkeys_active(app: AppHandle, active: bool) {
+    if active {
+        let _ = register_configured_shortcuts(&app);
+    } else {
+        let _ = app.global_shortcut().unregister_all();
+    }
+}
+
+#[tauri::command]
 fn update_automation_settings(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
@@ -599,6 +634,8 @@ pub fn run() {
             persist_settings,
             update_preferences,
             update_automation_settings,
+            set_hotkeys_active,
+            list_running_apps,
             complete_onboarding,
             apply_preset,
             create_profile,
@@ -809,6 +846,9 @@ pub fn run() {
                     }
                     let procs = list_running_processes_lower();
                     let matched = rules.iter().find(|r| {
+                        if !r.enabled {
+                            return false;
+                        }
                         let p = r.process_name.trim().to_lowercase();
                         !p.is_empty() && procs.contains(&p)
                     });

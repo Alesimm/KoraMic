@@ -50,7 +50,9 @@ interface PresetDef {
 
 interface AutoProfileRule {
   processName: string;
+  displayName?: string;
   profileId: string;
+  enabled?: boolean;
 }
 
 interface AppSettings {
@@ -122,7 +124,16 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
   }
   if (e.key === 'Escape') {
-    closeSettingsPanel();
+    if (recordingHotkeyTarget) {
+      e.preventDefault();
+      stopHotkeyRecording(false);
+      return;
+    }
+    if (!settingsView.hidden) {
+      e.preventDefault();
+      closeSettingsView();
+      return;
+    }
     closeProfilesPanel();
   }
 });
@@ -152,20 +163,48 @@ const inputImportProfile = el<HTMLInputElement>('input-import-profile');
 
 const btnGuide = el<HTMLButtonElement>('btn-guide');
 const btnSettings = el<HTMLButtonElement>('btn-settings');
-const settingsDropdown = el<HTMLDivElement>('settings-dropdown');
+const settingsView = el<HTMLElement>('settings-view');
+const btnSettingsBack = el<HTMLButtonElement>('btn-settings-back');
+const btnSvTray = el<HTMLButtonElement>('btn-sv-tray');
+const btnSvMin = el<HTMLButtonElement>('btn-sv-min');
+const btnSvClose = el<HTMLButtonElement>('btn-sv-close');
+const svSidebarVersion = el<HTMLSpanElement>('sv-sidebar-version');
+const svAutoPill = el<HTMLSpanElement>('sv-auto-pill');
+const svSumInput = el<HTMLElement>('sv-sum-input');
+const svSumMon = el<HTMLElement>('sv-sum-mon');
+const svSumMain = el<HTMLElement>('sv-sum-main');
+
 const btnThemeLight = el<HTMLButtonElement>('btn-theme-light');
 const btnThemeDark = el<HTMLButtonElement>('btn-theme-dark');
 const swGuide = el<HTMLButtonElement>('sw-guide');
 const swCloseTray = el<HTMLButtonElement>('sw-close-tray');
 const swHotkeys = el<HTMLButtonElement>('sw-hotkeys');
+const hkCardsWrap = el<HTMLDivElement>('hk-cards-wrap');
+const btnRecMute = el<HTMLButtonElement>('btn-rec-mute');
+const btnRecProfile = el<HTMLButtonElement>('btn-rec-profile');
+const btnClearMute = el<HTMLButtonElement>('btn-clear-mute');
+const btnClearProfile = el<HTMLButtonElement>('btn-clear-profile');
+const btnResetHotkeys = el<HTMLButtonElement>('btn-reset-hotkeys');
+const hkStatusMsg = el<HTMLSpanElement>('hk-status-msg');
+
 const swAutoProfile = el<HTMLButtonElement>('sw-auto-profile');
-const inputHkMute = el<HTMLInputElement>('input-hk-mute');
-const inputHkProfile = el<HTMLInputElement>('input-hk-profile');
-const btnSaveAutomation = el<HTMLButtonElement>('btn-save-automation');
+const btnToggleAddApp = el<HTMLButtonElement>('btn-toggle-add-app');
+const svAddAppPanel = el<HTMLDivElement>('sv-add-app-panel');
+const btnCloseAddApp = el<HTMLButtonElement>('btn-close-add-app');
+const svQuickApps = el<HTMLDivElement>('sv-quick-apps');
+const svRunningApps = el<HTMLDivElement>('sv-running-apps');
+const btnRescanApps = el<HTMLButtonElement>('btn-rescan-apps');
+const formAddCustomApp = el<HTMLFormElement>('form-add-custom-app');
+const inputCustomAppName = el<HTMLInputElement>('input-custom-app-name');
+const inputCustomAppExe = el<HTMLInputElement>('input-custom-app-exe');
+const svRulesList = el<HTMLDivElement>('sv-rules-list');
+
 const btnRerunOnboarding = el<HTMLButtonElement>('btn-rerun-onboarding');
 const btnRefreshDev = el<HTMLButtonElement>('btn-refresh-dev');
 const btnSoundPanel = el<HTMLButtonElement>('btn-sound-panel');
 const btnQuitApp = el<HTMLButtonElement>('btn-quit-app');
+
+let recordingHotkeyTarget: 'mute' | 'profile' | null = null;
 
 // Onboarding wizard elements
 const onboardingOverlay = el<HTMLDivElement>('onboarding-overlay');
@@ -300,10 +339,397 @@ function applyThemeAndPrefs() {
   guideBar.hidden = !guide;
 
   swCloseTray.setAttribute('aria-checked', String(currentSettings.closeToTray));
-  swHotkeys.setAttribute('aria-checked', String(currentSettings.hotkeysEnabled ?? true));
-  swAutoProfile.setAttribute('aria-checked', String(Boolean(currentSettings.autoProfileEnabled)));
-  inputHkMute.value = currentSettings.hotkeyMute || 'Ctrl+Shift+M';
-  inputHkProfile.value = currentSettings.hotkeyProfile || 'Ctrl+Shift+P';
+  const hkOn = currentSettings.hotkeysEnabled ?? true;
+  swHotkeys.setAttribute('aria-checked', String(hkOn));
+  hkCardsWrap.classList.toggle('disabled-card', !hkOn);
+
+  const autoOn = Boolean(currentSettings.autoProfileEnabled);
+  swAutoProfile.setAttribute('aria-checked', String(autoOn));
+  svAutoPill.textContent = autoOn ? 'On' : 'Off';
+  svAutoPill.classList.toggle('on', autoOn);
+
+  renderHotkeyButtons();
+  updateAudioSummary();
+}
+
+function updateAudioSummary() {
+  if (!currentSettings) return;
+  const label = (v: string, emptyLabel: string) => {
+    if (!v || v === 'none') return emptyLabel;
+    if (v === 'default') return 'Predeterminado del sistema';
+    return v;
+  };
+  svSumInput.textContent = label(currentSettings.inputDevice, 'Sin asignar');
+  svSumMon.textContent = label(currentSettings.monitorOutputDevice, 'Sin asignar');
+  svSumMain.textContent = label(currentSettings.mainOutputDevice, 'Sin salida virtual');
+}
+
+function renderHotkeyButtons() {
+  const m = (currentSettings.hotkeyMute || '').trim();
+  const p = (currentSettings.hotkeyProfile || '').trim();
+  if (recordingHotkeyTarget !== 'mute') {
+    btnRecMute.textContent = m || 'Sin asignar';
+    btnRecMute.classList.toggle('empty', !m);
+    btnRecMute.classList.remove('recording');
+  }
+  if (recordingHotkeyTarget !== 'profile') {
+    btnRecProfile.textContent = p || 'Sin asignar';
+    btnRecProfile.classList.toggle('empty', !p);
+    btnRecProfile.classList.remove('recording');
+  }
+}
+
+const QUICK_APPS: { name: string; exe: string }[] = [
+  { name: 'Discord', exe: 'discord.exe' },
+  { name: 'VALORANT', exe: 'VALORANT-Win64-Shipping.exe' },
+  { name: 'Counter-Strike 2', exe: 'cs2.exe' },
+  { name: 'League of Legends', exe: 'League of Legends.exe' },
+  { name: 'OBS Studio', exe: 'obs64.exe' },
+  { name: 'Zoom', exe: 'zoom.exe' },
+  { name: 'Microsoft Teams', exe: 'ms-teams.exe' },
+  { name: 'Spotify', exe: 'Spotify.exe' },
+  { name: 'Google Chrome', exe: 'chrome.exe' },
+];
+
+function prettyAppName(exe: string): string {
+  const lower = exe.toLowerCase();
+  const found = QUICK_APPS.find((q) => q.exe.toLowerCase() === lower);
+  if (found) return found.name;
+  const base = exe.replace(/\.exe$/i, '').replace(/[-_]+/g, ' ').trim();
+  return base ? base.charAt(0).toUpperCase() + base.slice(1) : exe;
+}
+
+function normalizeRules() {
+  if (!Array.isArray(currentSettings.autoProfileRules)) {
+    currentSettings.autoProfileRules = [];
+  }
+  for (const r of currentSettings.autoProfileRules) {
+    if (r.enabled === undefined) r.enabled = true;
+    if (!r.displayName || !r.displayName.trim()) {
+      r.displayName = prettyAppName(r.processName);
+    }
+  }
+}
+
+async function saveAutomationNow(toastMsg?: string): Promise<boolean> {
+  try {
+    await invoke('update_automation_settings', {
+      hotkeysEnabled: currentSettings.hotkeysEnabled ?? true,
+      hotkeyMute: currentSettings.hotkeyMute || '',
+      hotkeyProfile: currentSettings.hotkeyProfile || '',
+      autoProfileEnabled: Boolean(currentSettings.autoProfileEnabled),
+      autoProfileRules: currentSettings.autoProfileRules ?? [],
+    });
+    if (toastMsg) {
+      hkStatusMsg.textContent = toastMsg;
+      showUpdateToast(toastMsg, 'Guardado y aplicado al instante', false, 2000);
+    }
+    return true;
+  } catch (err) {
+    const msg = String(err);
+    hkStatusMsg.textContent = msg;
+    showUpdateToast('Aviso en atajos', msg, false, 3600);
+    return false;
+  }
+}
+
+function renderAutoProfileRules() {
+  normalizeRules();
+  svRulesList.innerHTML = '';
+
+  if (currentSettings.autoProfileRules.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'sv-empty-rules';
+    empty.textContent = 'Todavía no hay aplicaciones configuradas. Pulsa «+ Añadir app» para crear tu primera regla.';
+    svRulesList.appendChild(empty);
+    return;
+  }
+
+  currentSettings.autoProfileRules.forEach((rule, idx) => {
+    const card = document.createElement('div');
+    card.className = `sv-rule-card ${rule.enabled === false ? 'inactive' : ''}`;
+
+    const info = document.createElement('div');
+    info.className = 'sv-rule-info';
+    info.innerHTML = `<strong>${rule.displayName || prettyAppName(rule.processName)}</strong><span>${rule.processName}</span>`;
+
+    const sel = document.createElement('select');
+    sel.className = 'studio-select sv-rule-select';
+    sel.setAttribute('aria-label', `Perfil para ${rule.displayName || rule.processName}`);
+    for (const p of currentSettings.profiles) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      sel.appendChild(opt);
+    }
+    sel.value = currentSettings.profiles.some((p) => p.id === rule.profileId)
+      ? rule.profileId
+      : (currentSettings.profiles[0]?.id ?? 'my-voice');
+    sel.addEventListener('change', () => {
+      currentSettings.autoProfileRules[idx].profileId = sel.value;
+      void saveAutomationNow();
+    });
+
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'ios-switch';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', String(rule.enabled !== false));
+    sw.title = rule.enabled !== false ? 'Desactivar esta app' : 'Activar esta app';
+    sw.addEventListener('click', () => {
+      const next = !(rule.enabled !== false);
+      currentSettings.autoProfileRules[idx].enabled = next;
+      renderAutoProfileRules();
+      void saveAutomationNow();
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'hk-icon-btn';
+    del.textContent = '×';
+    del.title = `Quitar ${rule.displayName || rule.processName}`;
+    del.addEventListener('click', () => {
+      currentSettings.autoProfileRules.splice(idx, 1);
+      renderAutoProfileRules();
+      renderQuickAppChips();
+      void saveAutomationNow();
+    });
+
+    card.appendChild(info);
+    card.appendChild(sel);
+    card.appendChild(sw);
+    card.appendChild(del);
+    svRulesList.appendChild(card);
+  });
+}
+
+function addAutoProfileRule(displayName: string, rawExe: string) {
+  let exe = rawExe.trim();
+  if (!exe) return;
+  if (!exe.toLowerCase().endsWith('.exe')) exe = `${exe}.exe`;
+  normalizeRules();
+  const exists = currentSettings.autoProfileRules.some(
+    (r) => r.processName.toLowerCase() === exe.toLowerCase()
+  );
+  if (exists) {
+    showUpdateToast('Ya está en la lista', `${exe} ya tiene una regla configurada`, false, 2200);
+    return;
+  }
+  const lower = exe.toLowerCase();
+  const defaultProfId = lower.includes('discord')
+    ? 'discord'
+    : lower.includes('zoom') || lower.includes('teams')
+      ? 'meeting'
+      : currentSettings.activePreset !== 'custom'
+        ? currentSettings.activePreset
+        : (currentSettings.profiles[0]?.id ?? 'my-voice');
+  const validProf = currentSettings.profiles.some((p) => p.id === defaultProfId)
+    ? defaultProfId
+    : (currentSettings.profiles[0]?.id ?? 'my-voice');
+
+  currentSettings.autoProfileRules.push({
+    processName: exe,
+    displayName: displayName.trim() || prettyAppName(exe),
+    profileId: validProf,
+    enabled: true,
+  });
+  renderAutoProfileRules();
+  renderQuickAppChips();
+  void saveAutomationNow();
+}
+
+function renderQuickAppChips() {
+  normalizeRules();
+  svQuickApps.innerHTML = '';
+  for (const app of QUICK_APPS) {
+    const added = currentSettings.autoProfileRules.some(
+      (r) => r.processName.toLowerCase() === app.exe.toLowerCase()
+    );
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'sv-app-chip';
+    chip.textContent = added ? `✓ ${app.name}` : `+ ${app.name}`;
+    chip.disabled = added;
+    chip.addEventListener('click', () => addAutoProfileRule(app.name, app.exe));
+    svQuickApps.appendChild(chip);
+  }
+}
+
+async function scanRunningAppsForPicker() {
+  svRunningApps.innerHTML = '<span class="sv-row-sub">Escaneando aplicaciones abiertas...</span>';
+  try {
+    const list = await invoke<string[]>('list_running_apps');
+    svRunningApps.innerHTML = '';
+    if (list.length === 0) {
+      svRunningApps.innerHTML = '<span class="sv-row-sub">No se detectaron otras apps.</span>';
+      return;
+    }
+    for (const exe of list) {
+      const added = currentSettings.autoProfileRules.some(
+        (r) => r.processName.toLowerCase() === exe.toLowerCase()
+      );
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sv-app-chip';
+      chip.textContent = added ? `✓ ${exe}` : `+ ${exe}`;
+      chip.disabled = added;
+      chip.addEventListener('click', () => {
+        addAutoProfileRule(prettyAppName(exe), exe);
+        void scanRunningAppsForPicker();
+      });
+      svRunningApps.appendChild(chip);
+    }
+  } catch {
+    svRunningApps.innerHTML = '<span class="sv-row-sub">No se pudo leer la lista de procesos.</span>';
+  }
+}
+
+function formatKeyEventToShortcut(e: KeyboardEvent): string | null {
+  const mods: string[] = [];
+  if (e.ctrlKey) mods.push('Ctrl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+
+  const pureModKeys = ['Control', 'Alt', 'Shift', 'Meta', 'OS'];
+  if (pureModKeys.includes(e.key)) return null;
+
+  let mainKey = '';
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(e.code)) {
+    mainKey = e.code;
+  } else if (e.code.startsWith('Key')) {
+    mainKey = e.code.slice(3).toUpperCase();
+  } else if (e.code.startsWith('Digit')) {
+    mainKey = e.code.slice(5);
+  } else {
+    const map: Record<string, string> = {
+      Space: 'Space',
+      Enter: 'Enter',
+      Tab: 'Tab',
+      Insert: 'Insert',
+      Home: 'Home',
+      End: 'End',
+      PageUp: 'PageUp',
+      PageDown: 'PageDown',
+      ArrowUp: 'ArrowUp',
+      ArrowDown: 'ArrowDown',
+      ArrowLeft: 'ArrowLeft',
+      ArrowRight: 'ArrowRight',
+      Pause: 'Pause',
+      Minus: 'Minus',
+      Equal: 'Equal',
+      BracketLeft: 'BracketLeft',
+      BracketRight: 'BracketRight',
+      Backslash: 'Backslash',
+      Semicolon: 'Semicolon',
+      Quote: 'Quote',
+      Comma: 'Comma',
+      Period: 'Period',
+      Slash: 'Slash',
+      Backquote: 'Backquote',
+    };
+    mainKey = map[e.code] || '';
+  }
+
+  if (!mainKey) return null;
+  if (mods.length === 0 && !mainKey.startsWith('F') && !['Pause', 'Insert', 'Home', 'End', 'PageUp', 'PageDown'].includes(mainKey)) {
+    // Prevent hijacking plain letters/numbers globally without a modifier
+    hkStatusMsg.textContent = 'Usa Ctrl/Alt/Shift junto con una letra, o una tecla de función (F1–F24).';
+    return null;
+  }
+  return [...mods, mainKey].join('+');
+}
+
+function startHotkeyRecording(target: 'mute' | 'profile') {
+  if (recordingHotkeyTarget === target) {
+    stopHotkeyRecording(false);
+    return;
+  }
+  recordingHotkeyTarget = target;
+  void invoke('set_hotkeys_active', { active: false });
+  btnRecMute.classList.toggle('recording', target === 'mute');
+  btnRecProfile.classList.toggle('recording', target === 'profile');
+  const activeBtn = target === 'mute' ? btnRecMute : btnRecProfile;
+  activeBtn.textContent = 'Pulsa una tecla...';
+  hkStatusMsg.textContent = 'Grabando atajo… pulsa la tecla o combinación deseada (Esc cancela).';
+}
+
+function stopHotkeyRecording(restoreOnly = true) {
+  if (!recordingHotkeyTarget) return;
+  recordingHotkeyTarget = null;
+  renderHotkeyButtons();
+  if (!restoreOnly) {
+    void invoke('set_hotkeys_active', { active: currentSettings.hotkeysEnabled ?? true });
+    hkStatusMsg.textContent = 'Grabación cancelada.';
+  }
+}
+
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!recordingHotkeyTarget) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (e.key === 'Escape') {
+      stopHotkeyRecording(false);
+      return;
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (recordingHotkeyTarget === 'mute') currentSettings.hotkeyMute = '';
+      else currentSettings.hotkeyProfile = '';
+      stopHotkeyRecording(true);
+      void saveAutomationNow('Atajo limpiado');
+      return;
+    }
+
+    const combo = formatKeyEventToShortcut(e);
+    if (!combo) return;
+
+    const target = recordingHotkeyTarget;
+    recordingHotkeyTarget = null;
+    if (target === 'mute') currentSettings.hotkeyMute = combo;
+    else currentSettings.hotkeyProfile = combo;
+    renderHotkeyButtons();
+    void saveAutomationNow(`Atajo guardado: ${combo}`);
+  },
+  true
+);
+
+function setSettingsTab(tab: string) {
+  document.querySelectorAll<HTMLButtonElement>('[data-sv-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.svTab === tab);
+  });
+  document.querySelectorAll<HTMLElement>('[data-sv-pane]').forEach((p) => {
+    p.classList.toggle('active', p.dataset.svPane === tab);
+  });
+  if (tab === 'autoprofile') {
+    renderAutoProfileRules();
+    renderQuickAppChips();
+  } else if (tab === 'audio') {
+    updateAudioSummary();
+  }
+}
+
+function openSettingsView(initialTab = 'general') {
+  closeProfilesPanel();
+  updateAudioSummary();
+  renderAutoProfileRules();
+  renderQuickAppChips();
+  settingsView.classList.remove('closing');
+  settingsView.hidden = false;
+  btnSettings.setAttribute('aria-expanded', 'true');
+  setSettingsTab(initialTab);
+}
+
+function closeSettingsView() {
+  if (recordingHotkeyTarget) stopHotkeyRecording(false);
+  if (settingsView.hidden) return;
+  settingsView.classList.add('closing');
+  btnSettings.setAttribute('aria-expanded', 'false');
+  window.setTimeout(() => {
+    settingsView.hidden = true;
+    settingsView.classList.remove('closing');
+  }, 180);
 }
 
 function savePrefs() {
@@ -313,11 +739,6 @@ function savePrefs() {
     guideMode: currentSettings.guideMode,
     closeToTray: currentSettings.closeToTray,
   });
-}
-
-function closeSettingsPanel() {
-  settingsDropdown.hidden = true;
-  btnSettings.setAttribute('aria-expanded', 'false');
 }
 
 function closeProfilesPanel() {
@@ -593,6 +1014,7 @@ async function applyDeviceRouting() {
     currentSettings.inputDevice = selInput.value;
     currentSettings.mainOutputDevice = selMainOut.value;
     currentSettings.monitorOutputDevice = selMonOut.value;
+    updateAudioSummary();
     engineLiveLabel.textContent = status;
   } catch (err) {
     engineLiveLabel.textContent = `Aviso: ${String(err)}`;
@@ -774,7 +1196,6 @@ async function runUpdateCheck(manual: boolean) {
       pendingUpdate = null;
       updateStatusInline.textContent = `Al día · v${res.currentVersion}`;
       if (manual) {
-        closeSettingsPanel();
         showUpdateToast(
           'Kora Mic está al día',
           `Tienes la última versión (v${res.currentVersion})`,
@@ -804,7 +1225,6 @@ function wireEvents() {
   // Profile Dropdown
   btnProfiles.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    closeSettingsPanel();
     const opening = profilesDropdown.hidden;
     profilesDropdown.hidden = !opening;
     btnProfiles.setAttribute('aria-expanded', String(opening));
@@ -871,20 +1291,22 @@ function wireEvents() {
     savePrefs();
   });
 
-  // Settings Dropdown
-  btnSettings.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    closeProfilesPanel();
-    const opening = settingsDropdown.hidden;
-    settingsDropdown.hidden = !opening;
-    btnSettings.setAttribute('aria-expanded', String(opening));
+  // Full-Window Settings View
+  btnSettings.addEventListener('click', () => openSettingsView('general'));
+  btnSettingsBack.addEventListener('click', () => closeSettingsView());
+  btnSvClose.addEventListener('click', () => closeSettingsView());
+  btnSvMin.addEventListener('click', () => void invoke('window_minimize'));
+  btnSvTray.addEventListener('click', () => void invoke('minimize_to_tray'));
+
+  document.querySelectorAll<HTMLButtonElement>('[data-sv-tab]').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      if (recordingHotkeyTarget) stopHotkeyRecording(false);
+      setSettingsTab(tabBtn.dataset.svTab || 'general');
+    });
   });
 
   document.addEventListener('click', (ev) => {
     const target = ev.target as Node;
-    if (!settingsDropdown.hidden && !settingsDropdown.contains(target) && target !== btnSettings) {
-      closeSettingsPanel();
-    }
     if (!profilesDropdown.hidden && !profilesDropdown.contains(target) && !btnProfiles.contains(target)) {
       closeProfilesPanel();
     }
@@ -894,33 +1316,63 @@ function wireEvents() {
   btnThemeDark.addEventListener('click', () => { currentSettings.theme = 'dark'; savePrefs(); });
   swGuide.addEventListener('click', () => { currentSettings.guideMode = !currentSettings.guideMode; savePrefs(); });
   swCloseTray.addEventListener('click', () => { currentSettings.closeToTray = !currentSettings.closeToTray; savePrefs(); });
+
   swHotkeys.addEventListener('click', () => {
     currentSettings.hotkeysEnabled = !(currentSettings.hotkeysEnabled ?? true);
     applyThemeAndPrefs();
+    void saveAutomationNow(currentSettings.hotkeysEnabled ? 'Atajos globales activados' : 'Atajos globales desactivados');
   });
+  btnRecMute.addEventListener('click', () => startHotkeyRecording('mute'));
+  btnRecProfile.addEventListener('click', () => startHotkeyRecording('profile'));
+  btnClearMute.addEventListener('click', () => {
+    currentSettings.hotkeyMute = '';
+    renderHotkeyButtons();
+    void saveAutomationNow('Atajo de silencio limpiado');
+  });
+  btnClearProfile.addEventListener('click', () => {
+    currentSettings.hotkeyProfile = '';
+    renderHotkeyButtons();
+    void saveAutomationNow('Atajo de perfil limpiado');
+  });
+  btnResetHotkeys.addEventListener('click', () => {
+    currentSettings.hotkeyMute = 'Ctrl+Shift+M';
+    currentSettings.hotkeyProfile = 'Ctrl+Shift+P';
+    renderHotkeyButtons();
+    void saveAutomationNow('Atajos restaurados');
+  });
+
   swAutoProfile.addEventListener('click', () => {
     currentSettings.autoProfileEnabled = !currentSettings.autoProfileEnabled;
     applyThemeAndPrefs();
+    void saveAutomationNow(
+      currentSettings.autoProfileEnabled
+        ? 'Cambio automático activado'
+        : 'Cambio automático desactivado'
+    );
   });
-  btnSaveAutomation.addEventListener('click', async () => {
-    currentSettings.hotkeyMute = inputHkMute.value.trim();
-    currentSettings.hotkeyProfile = inputHkProfile.value.trim();
-    try {
-      await invoke('update_automation_settings', {
-        hotkeysEnabled: currentSettings.hotkeysEnabled ?? true,
-        hotkeyMute: currentSettings.hotkeyMute,
-        hotkeyProfile: currentSettings.hotkeyProfile,
-        autoProfileEnabled: Boolean(currentSettings.autoProfileEnabled),
-        autoProfileRules: currentSettings.autoProfileRules ?? [],
-      });
-      closeSettingsPanel();
-      showUpdateToast('Atajos y reglas guardados', 'Cambios aplicados al instante', false, 2600);
-    } catch (err) {
-      showUpdateToast('Aviso en atajos', String(err), false, 4000);
+
+  btnToggleAddApp.addEventListener('click', () => {
+    const opening = svAddAppPanel.hidden;
+    svAddAppPanel.hidden = !opening;
+    if (opening) {
+      renderQuickAppChips();
+      void scanRunningAppsForPicker();
     }
   });
+  btnCloseAddApp.addEventListener('click', () => { svAddAppPanel.hidden = true; });
+  btnRescanApps.addEventListener('click', () => void scanRunningAppsForPicker());
+  formAddCustomApp.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const name = inputCustomAppName.value.trim();
+    const exe = inputCustomAppExe.value.trim();
+    if (!exe) return;
+    addAutoProfileRule(name || prettyAppName(exe), exe);
+    inputCustomAppName.value = '';
+    inputCustomAppExe.value = '';
+  });
+
   btnRerunOnboarding.addEventListener('click', () => {
-    closeSettingsPanel();
+    closeSettingsView();
     openOnboarding();
   });
   btnOnbSkip.addEventListener('click', () => finishOnboarding());
@@ -950,11 +1402,11 @@ function wireEvents() {
   btnRefreshDev.addEventListener('click', async () => {
     const devs = await invoke<DeviceList>('refresh_devices');
     populateDeviceSelects(devs);
-    closeSettingsPanel();
+    updateAudioSummary();
+    showUpdateToast('Dispositivos actualizados', `${devs.inputs.length} entradas · ${devs.outputs.length} salidas`, false, 2200);
   });
   btnSoundPanel.addEventListener('click', () => {
     void invoke('open_windows_sound_panel');
-    closeSettingsPanel();
   });
   btnQuitApp.addEventListener('click', () => void invoke('quit_app'));
 
@@ -1052,6 +1504,7 @@ async function bootstrap() {
   const initial = await invoke<InitialStatePayload>('get_initial_state');
   currentSettings = initial.settings;
   appVersionLabel.textContent = `v${initial.appVersion}`;
+  svSidebarVersion.textContent = `v${initial.appVersion}`;
 
   applyThemeAndPrefs();
   populateDeviceSelects(initial.devices);

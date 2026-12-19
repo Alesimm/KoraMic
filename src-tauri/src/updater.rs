@@ -50,9 +50,11 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
 pub fn check_github_release(current_version: &str) -> Result<UpdateCheckResult, String> {
     let ps_script = format!(
         "$ProgressPreference = 'SilentlyContinue'; \
+         [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+         $OutputEncoding = [System.Text.Encoding]::UTF8; \
          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
          $headers = @{{ 'User-Agent' = 'KoraMic-Updater/{current_version}'; 'Accept' = 'application/vnd.github+json' }}; \
-         $rels = Invoke-RestMethod -Uri '{REPO_RELEASES_API}' -Headers $headers -TimeoutSec 10; \
+         $rels = Invoke-RestMethod -Uri '{REPO_RELEASES_API}' -Headers $headers -TimeoutSec 12; \
          $rel = if ($rels -is [array]) {{ $rels[0] }} else {{ $rels }}; \
          if (-not $rel) {{ throw 'No hay versiones publicadas' }}; \
          $zipAsset = $rel.assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1; \

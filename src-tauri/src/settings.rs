@@ -28,22 +28,32 @@ fn default_hotkey_profile() -> String {
 #[serde(rename_all = "camelCase")]
 pub struct AutoProfileRule {
     pub process_name: String,
+    #[serde(default)]
+    pub display_name: String,
     pub profile_id: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 pub fn default_auto_profile_rules() -> Vec<AutoProfileRule> {
     vec![
         AutoProfileRule {
             process_name: "discord.exe".to_string(),
+            display_name: "Discord".to_string(),
             profile_id: "discord".to_string(),
+            enabled: true,
         },
         AutoProfileRule {
             process_name: "zoom.exe".to_string(),
+            display_name: "Zoom".to_string(),
             profile_id: "meeting".to_string(),
+            enabled: true,
         },
         AutoProfileRule {
             process_name: "ms-teams.exe".to_string(),
+            display_name: "Microsoft Teams".to_string(),
             profile_id: "meeting".to_string(),
+            enabled: true,
         },
     ]
 }

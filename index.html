@@ -69,100 +69,17 @@
             Guía
           </button>
 
-          <div class="settings-anchor">
-            <button
-              id="btn-settings"
-              type="button"
-              class="top-pill"
-              aria-expanded="false"
-              aria-controls="settings-dropdown"
-              data-guide-title="Configuración de la app"
-              data-guide-desc="Cambia entre modo claro y oscuro, activa la guía rápida, configura el cierre a la bandeja o abre el sonido de Windows."
-            >
-              Ajustes
-            </button>
-
-            <!-- Collapsible Animated Settings Dropdown -->
-            <div id="settings-dropdown" class="settings-panel" hidden>
-              <div class="settings-group">
-                <span class="settings-label">Apariencia</span>
-                <div class="theme-segmented" role="group" aria-label="Tema de la interfaz">
-                  <button id="btn-theme-light" type="button" class="seg-btn active">Claro</button>
-                  <button id="btn-theme-dark" type="button" class="seg-btn">Oscuro</button>
-                </div>
-              </div>
-
-              <div class="settings-divider"></div>
-
-              <div class="settings-row">
-                <div>
-                  <span class="settings-row-title">Modo Guía</span>
-                  <span class="settings-row-sub">Explica cada control al pasar el ratón</span>
-                </div>
-                <button id="sw-guide" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
-              </div>
-
-              <div class="settings-row">
-                <div>
-                  <span class="settings-row-title">Cerrar a la bandeja</span>
-                  <span class="settings-row-sub">Sigue procesando tu voz en segundo plano</span>
-                </div>
-                <button id="sw-close-tray" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
-              </div>
-
-              <div class="settings-divider"></div>
-
-              <div class="settings-row">
-                <div>
-                  <span class="settings-row-title">Atajos globales</span>
-                  <span class="settings-row-sub">Mute y perfil desde cualquier juego</span>
-                </div>
-                <button id="sw-hotkeys" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
-              </div>
-              <div class="hotkey-fields" id="hotkey-fields">
-                <label class="hk-row">
-                  <span>Silenciar</span>
-                  <input id="input-hk-mute" type="text" value="Ctrl+Shift+M" placeholder="Ctrl+Shift+M" />
-                </label>
-                <label class="hk-row">
-                  <span>Siguiente perfil</span>
-                  <input id="input-hk-profile" type="text" value="Ctrl+Shift+P" placeholder="Ctrl+Shift+P" />
-                </label>
-              </div>
-
-              <div class="settings-row">
-                <div>
-                  <span class="settings-row-title">Cambio automático de perfil</span>
-                  <span class="settings-row-sub">Cambia perfil según la app abierta</span>
-                </div>
-                <button id="sw-auto-profile" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
-              </div>
-              <button id="btn-save-automation" type="button" class="check-update-btn">Guardar atajos y reglas</button>
-
-              <div class="settings-divider"></div>
-
-              <div class="settings-update-box">
-                <div class="settings-update-head">
-                  <span class="settings-row-title">Actualizaciones</span>
-                  <span id="app-version-label" class="version-tag">v1.0.0</span>
-                </div>
-                <span id="update-status-inline" class="settings-row-sub">Comprobación automática cada 30 min</span>
-                <button id="btn-check-updates" type="button" class="check-update-btn">
-                  <span class="update-spinner" id="update-spinner" hidden></span>
-                  <span id="check-update-label">Buscar actualizaciones</span>
-                </button>
-              </div>
-
-              <div class="settings-divider"></div>
-
-              <div class="settings-actions">
-                <button id="btn-rerun-onboarding" type="button" class="settings-action-btn">Repetir bienvenida rápida</button>
-                <button id="btn-refresh-dev" type="button" class="settings-action-btn">Actualizar dispositivos de audio</button>
-                <button id="btn-sound-panel" type="button" class="settings-action-btn">Abrir panel de sonido de Windows</button>
-                <button id="btn-quit-app" type="button" class="settings-action-btn danger">Salir por completo de Kora Mic</button>
-              </div>
-            </div>
-          </div>
+          <button
+            id="btn-settings"
+            type="button"
+            class="top-pill"
+            aria-expanded="false"
+            aria-controls="settings-view"
+            data-guide-title="Configuración de la app"
+            data-guide-desc="Abre el panel completo de ajustes: tema claro/oscuro, atajos globales, cambio automático por app, audio y actualizaciones."
+          >
+            Ajustes
+          </button>
 
           <span class="top-sep"></span>
           <button
@@ -705,6 +622,282 @@
           </div>
         </section>
       </main>
+
+      <!-- Full-Window Settings Workspace (Sidebar + Organized Content) -->
+      <section id="settings-view" class="settings-view" role="dialog" aria-modal="true" aria-label="Configuración de Kora Mic" hidden>
+        <header class="sv-header" data-tauri-drag-region>
+          <div class="sv-header-left" data-tauri-drag-region>
+            <button id="btn-settings-back" type="button" class="sv-back-btn">
+              <span aria-hidden="true">←</span>
+              <span>Volver a la consola</span>
+            </button>
+            <span class="sv-header-divider"></span>
+            <h1 class="sv-header-title" data-tauri-drag-region>Configuración</h1>
+          </div>
+          <div class="topbar-actions">
+            <button id="btn-sv-tray" type="button" class="win-text-btn">Bandeja</button>
+            <button id="btn-sv-min" type="button" class="win-sym-btn" title="Minimizar">–</button>
+            <button id="btn-sv-close" type="button" class="win-sym-btn" title="Volver a la consola">×</button>
+          </div>
+        </header>
+
+        <div class="sv-shell">
+          <nav class="sv-sidebar" aria-label="Secciones de configuración">
+            <button type="button" class="sv-nav-btn active" data-sv-tab="general">
+              <span class="sv-nav-dot"></span>
+              <span>General</span>
+            </button>
+            <button type="button" class="sv-nav-btn" data-sv-tab="audio">
+              <span class="sv-nav-dot"></span>
+              <span>Audio y sistema</span>
+            </button>
+            <button type="button" class="sv-nav-btn" data-sv-tab="hotkeys">
+              <span class="sv-nav-dot"></span>
+              <span>Atajos globales</span>
+            </button>
+            <button type="button" class="sv-nav-btn" data-sv-tab="autoprofile">
+              <span class="sv-nav-dot"></span>
+              <span>Cambio automático</span>
+              <span id="sv-auto-pill" class="sv-nav-pill">Off</span>
+            </button>
+            <button type="button" class="sv-nav-btn" data-sv-tab="updates">
+              <span class="sv-nav-dot"></span>
+              <span>Actualizaciones</span>
+            </button>
+
+            <div class="sv-sidebar-foot">
+              <div class="sv-meta-row">
+                <span>Kora Mic</span>
+                <span id="sv-sidebar-version" class="version-tag">v1.0.1</span>
+              </div>
+              <button id="btn-quit-app" type="button" class="sv-quit-btn">Salir por completo</button>
+            </div>
+          </nav>
+
+          <div class="sv-content">
+            <!-- TAB: GENERAL -->
+            <div class="sv-pane active" data-sv-pane="general">
+              <div class="sv-pane-head">
+                <h2>General</h2>
+                <p>Apariencia, comportamiento de la ventana y ayuda interactiva.</p>
+              </div>
+
+              <div class="sv-card">
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Apariencia</span>
+                    <span class="sv-row-sub">Elige el tema visual de la consola y la pantalla de bienvenida.</span>
+                  </div>
+                  <div class="theme-segmented sv-seg" role="group" aria-label="Tema de la interfaz">
+                    <button id="btn-theme-light" type="button" class="seg-btn active">Claro</button>
+                    <button id="btn-theme-dark" type="button" class="seg-btn">Oscuro</button>
+                  </div>
+                </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Modo Guía</span>
+                    <span class="sv-row-sub">Muestra una explicación clara de cada control al pasar el ratón.</span>
+                  </div>
+                  <button id="sw-guide" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Cerrar a la bandeja</span>
+                    <span class="sv-row-sub">Al cerrar la ventana, tu voz sigue procesándose con mínimo consumo.</span>
+                  </div>
+                  <button id="sw-close-tray" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+
+              <div class="sv-card">
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Asistente de bienvenida</span>
+                    <span class="sv-row-sub">Vuelve a recorrer la configuración rápida de 3 pasos (micrófono, salidas y perfil).</span>
+                  </div>
+                  <button id="btn-rerun-onboarding" type="button" class="sv-btn">Repetir bienvenida</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB: AUDIO Y SISTEMA -->
+            <div class="sv-pane" data-sv-pane="audio">
+              <div class="sv-pane-head">
+                <h2>Audio y sistema</h2>
+                <p>Acceso directo a tus dispositivos y herramientas de sonido de Windows.</p>
+              </div>
+
+              <div class="sv-card">
+                <div class="sv-device-summary">
+                  <div class="sv-device-line">
+                    <span class="sv-device-tag">Entrada</span>
+                    <strong id="sv-sum-input">—</strong>
+                  </div>
+                  <div class="sv-device-line">
+                    <span class="sv-device-tag">Bus A (Monitor)</span>
+                    <strong id="sv-sum-mon">—</strong>
+                  </div>
+                  <div class="sv-device-line">
+                    <span class="sv-device-tag">Bus B (Korabus)</span>
+                    <strong id="sv-sum-main">—</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sv-card">
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Actualizar dispositivos de audio</span>
+                    <span class="sv-row-sub">Detecta nuevos micrófonos, auriculares o cables virtuales conectados ahora.</span>
+                  </div>
+                  <button id="btn-refresh-dev" type="button" class="sv-btn">Actualizar lista</button>
+                </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Panel de sonido de Windows</span>
+                    <span class="sv-row-sub">Abre la configuración clásica de Windows (mmsys.cpl) para revisar nombres o niveles del sistema.</span>
+                  </div>
+                  <button id="btn-sound-panel" type="button" class="sv-btn primary">Abrir panel</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB: ATAJOS GLOBALES -->
+            <div class="sv-pane" data-sv-pane="hotkeys">
+              <div class="sv-pane-head">
+                <h2>Atajos globales</h2>
+                <p>Haz clic en un botón y presiona la tecla o combinación que quieras usar. Se guarda y aplica al instante.</p>
+              </div>
+
+              <div class="sv-card">
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Activar atajos globales</span>
+                    <span class="sv-row-sub">Funcionan incluso dentro de juegos en pantalla completa (API nativa de Windows).</span>
+                  </div>
+                  <button id="sw-hotkeys" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+
+              <div class="sv-card" id="hk-cards-wrap">
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Silenciar / activar micrófono</span>
+                    <span class="sv-row-sub">Pulsa para grabar · <kbd>Esc</kbd> cancela · <kbd>Retroceso</kbd> limpia.</span>
+                  </div>
+                  <div class="hk-recorder-group">
+                    <button id="btn-rec-mute" type="button" class="hk-recorder-btn" data-hk-target="mute">Ctrl+Shift+M</button>
+                    <button id="btn-clear-mute" type="button" class="hk-icon-btn" title="Limpiar atajo">×</button>
+                  </div>
+                </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Cambiar al siguiente perfil</span>
+                    <span class="sv-row-sub">Alterna rápidamente entre tus perfiles guardados.</span>
+                  </div>
+                  <div class="hk-recorder-group">
+                    <button id="btn-rec-profile" type="button" class="hk-recorder-btn" data-hk-target="profile">Ctrl+Shift+P</button>
+                    <button id="btn-clear-profile" type="button" class="hk-icon-btn" title="Limpiar atajo">×</button>
+                  </div>
+                </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <span id="hk-status-msg" class="sv-row-sub">Listo · Puedes usar teclas simples (ej. F8) o combinaciones (ej. Ctrl+Shift+M).</span>
+                  <button id="btn-reset-hotkeys" type="button" class="sv-btn">Restaurar base</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB: CAMBIO AUTOMÁTICO -->
+            <div class="sv-pane" data-sv-pane="autoprofile">
+              <div class="sv-pane-head sv-pane-head-row">
+                <div>
+                  <h2>Cambio automático de perfil</h2>
+                  <p>Asigna un perfil distinto a cada aplicación o juego y actívalas por separado.</p>
+                </div>
+                <button id="btn-toggle-add-app" type="button" class="sv-btn primary">+ Añadir app</button>
+              </div>
+
+              <div class="sv-card">
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Activar detección automática</span>
+                    <span class="sv-row-sub">Desactivado por defecto. Solo observa procesos mientras este interruptor esté encendido.</span>
+                  </div>
+                  <button id="sw-auto-profile" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                </div>
+              </div>
+
+              <!-- Inline App Picker (hidden until + Añadir app is clicked) -->
+              <div id="sv-add-app-panel" class="sv-card sv-add-panel" hidden>
+                <div class="sv-add-head">
+                  <strong>Añadir aplicación o juego</strong>
+                  <button id="btn-close-add-app" type="button" class="hk-icon-btn" title="Cerrar">×</button>
+                </div>
+
+                <div class="sv-add-section">
+                  <span class="sv-mini-label">Sugerencias rápidas</span>
+                  <div id="sv-quick-apps" class="sv-chip-grid"></div>
+                </div>
+
+                <div class="sv-add-section">
+                  <div class="sv-mini-row">
+                    <span class="sv-mini-label">Apps abiertas ahora</span>
+                    <button id="btn-rescan-apps" type="button" class="link-reset-btn">Volver a escanear</button>
+                  </div>
+                  <div id="sv-running-apps" class="sv-chip-grid running"></div>
+                </div>
+
+                <form id="form-add-custom-app" class="sv-custom-app-form">
+                  <input id="input-custom-app-name" type="text" placeholder="Nombre (ej. Minecraft)" maxlength="32" autocomplete="off" />
+                  <input id="input-custom-app-exe" type="text" placeholder="Proceso (ej. javaw.exe)" maxlength="64" autocomplete="off" />
+                  <button type="submit" class="sv-btn primary">Añadir</button>
+                </form>
+              </div>
+
+              <div class="sv-rules-list" id="sv-rules-list"></div>
+            </div>
+
+            <!-- TAB: ACTUALIZACIONES -->
+            <div class="sv-pane" data-sv-pane="updates">
+              <div class="sv-pane-head">
+                <h2>Actualizaciones</h2>
+                <p>Mantén Kora Mic al día con las últimas mejoras publicadas en GitHub.</p>
+              </div>
+
+              <div class="sv-card">
+                <div class="sv-row">
+                  <div>
+                    <div class="sv-inline-title">
+                      <span class="sv-row-title">Versión instalada</span>
+                      <span id="app-version-label" class="version-tag">v1.0.1</span>
+                    </div>
+                    <span id="update-status-inline" class="sv-row-sub">Comprobación automática cada 30 minutos</span>
+                  </div>
+                  <button id="btn-check-updates" type="button" class="sv-btn primary">
+                    <span class="update-spinner" id="update-spinner" hidden></span>
+                    <span id="check-update-label">Buscar actualizaciones</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Subtle Animated Update Toast -->
       <aside id="update-toast" class="update-toast" role="status" aria-live="polite" hidden>
