@@ -1,6 +1,6 @@
 [package]
 name = "koramic"
-version = "0.8.0"
+version = "1.0.0"
 description = "KoraMic — Ultra-lightweight Rust + Tauri v2 voice & microphone console"
 authors = ["Alexander (Alesimm)"]
 license = "MIT"

@@ -162,9 +162,25 @@ const swAutoProfile = el<HTMLButtonElement>('sw-auto-profile');
 const inputHkMute = el<HTMLInputElement>('input-hk-mute');
 const inputHkProfile = el<HTMLInputElement>('input-hk-profile');
 const btnSaveAutomation = el<HTMLButtonElement>('btn-save-automation');
+const btnRerunOnboarding = el<HTMLButtonElement>('btn-rerun-onboarding');
 const btnRefreshDev = el<HTMLButtonElement>('btn-refresh-dev');
 const btnSoundPanel = el<HTMLButtonElement>('btn-sound-panel');
 const btnQuitApp = el<HTMLButtonElement>('btn-quit-app');
+
+// Onboarding wizard elements
+const onboardingOverlay = el<HTMLDivElement>('onboarding-overlay');
+const btnOnbSkip = el<HTMLButtonElement>('btn-onb-skip');
+const btnOnbBack = el<HTMLButtonElement>('btn-onb-back');
+const btnOnbNext = el<HTMLButtonElement>('btn-onb-next');
+const onbStepCaption = el<HTMLSpanElement>('onb-step-caption');
+const onbInput = el<HTMLSelectElement>('onb-input');
+const onbMonOut = el<HTMLSelectElement>('onb-mon-out');
+const onbMainOut = el<HTMLSelectElement>('onb-main-out');
+const onbBtnMon = el<HTMLButtonElement>('onb-btn-mon');
+const onbLevelFill = el<HTMLDivElement>('onb-level-fill');
+const onbLevelStatus = el<HTMLSpanElement>('onb-level-status');
+const onbProfilesGrid = el<HTMLDivElement>('onb-profiles-grid');
+let onbStep = 1;
 
 // Updater elements
 const appVersionLabel = el<HTMLSpanElement>('app-version-label');
@@ -419,6 +435,7 @@ function renderProfilesDropdown() {
 function renderAllControls() {
   const d = currentSettings.dsp;
   btnBusA.setAttribute('aria-pressed', String(currentSettings.monitorEnabled));
+  onbBtnMon.setAttribute('aria-pressed', String(currentSettings.monitorEnabled));
   btnBusB.setAttribute('aria-pressed', String(d.busBEnabled));
   btnMono.setAttribute('aria-pressed', String(d.mono));
   btnLowcut.setAttribute('aria-pressed', String(d.lowCut));
@@ -490,6 +507,65 @@ function populateDeviceSelects(devices: DeviceList) {
 
   fillOut(selMainOut, true, currentSettings.mainOutputDevice);
   fillOut(selMonOut, false, currentSettings.monitorOutputDevice);
+
+  // Keep onboarding wizard selects mirrored
+  onbInput.innerHTML = selInput.innerHTML;
+  onbInput.value = currentSettings.inputDevice;
+  onbMonOut.innerHTML = selMonOut.innerHTML;
+  onbMonOut.value = currentSettings.monitorOutputDevice;
+  onbMainOut.innerHTML = selMainOut.innerHTML;
+  onbMainOut.value = currentSettings.mainOutputDevice;
+}
+
+function renderOnboardingProfiles() {
+  onbProfilesGrid.innerHTML = '';
+  const list = currentSettings.profiles.slice(0, 4);
+  for (const p of list) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `onb-profile-card ${currentSettings.activePreset === p.id ? 'active' : ''}`;
+    card.innerHTML = `<strong>${p.name}</strong><span>${p.subtitle}</span>`;
+    card.addEventListener('click', async () => {
+      const updated = await invoke<DspParams>('apply_preset', { presetId: p.id });
+      currentSettings.dsp = updated;
+      currentSettings.activePreset = p.id;
+      renderAllControls();
+      renderOnboardingProfiles();
+    });
+    onbProfilesGrid.appendChild(card);
+  }
+}
+
+function setOnboardingStep(step: number) {
+  onbStep = Math.max(1, Math.min(3, step));
+  document.querySelectorAll<HTMLElement>('[data-onb-step]').forEach((pane) => {
+    pane.classList.toggle('active', Number(pane.dataset.onbStep) === onbStep);
+  });
+  document.querySelectorAll<HTMLElement>('[data-step-dot]').forEach((dot) => {
+    const idx = Number(dot.dataset.stepDot);
+    dot.classList.toggle('active', idx === onbStep);
+    dot.classList.toggle('done', idx < onbStep);
+  });
+  onbStepCaption.textContent = `Paso ${onbStep} de 3`;
+  btnOnbBack.hidden = onbStep === 1;
+  btnOnbNext.textContent = onbStep === 3 ? 'Empezar' : 'Siguiente';
+  if (onbStep === 3) renderOnboardingProfiles();
+}
+
+function openOnboarding() {
+  onboardingOverlay.classList.remove('closing');
+  onboardingOverlay.hidden = false;
+  setOnboardingStep(1);
+}
+
+function finishOnboarding() {
+  currentSettings.onboardingCompleted = true;
+  void invoke('complete_onboarding');
+  onboardingOverlay.classList.add('closing');
+  window.setTimeout(() => {
+    onboardingOverlay.hidden = true;
+    onboardingOverlay.classList.remove('closing');
+  }, 220);
 }
 
 let persistTimer: number | null = null;
@@ -843,6 +919,34 @@ function wireEvents() {
       showUpdateToast('Aviso en atajos', String(err), false, 4000);
     }
   });
+  btnRerunOnboarding.addEventListener('click', () => {
+    closeSettingsPanel();
+    openOnboarding();
+  });
+  btnOnbSkip.addEventListener('click', () => finishOnboarding());
+  btnOnbBack.addEventListener('click', () => setOnboardingStep(onbStep - 1));
+  btnOnbNext.addEventListener('click', () => {
+    if (onbStep < 3) setOnboardingStep(onbStep + 1);
+    else finishOnboarding();
+  });
+  onbInput.addEventListener('change', () => {
+    selInput.value = onbInput.value;
+    void applyDeviceRouting();
+  });
+  onbMonOut.addEventListener('change', () => {
+    selMonOut.value = onbMonOut.value;
+    void applyDeviceRouting();
+  });
+  onbMainOut.addEventListener('change', () => {
+    selMainOut.value = onbMainOut.value;
+    void applyDeviceRouting();
+  });
+  onbBtnMon.addEventListener('click', async () => {
+    currentSettings.monitorEnabled = !currentSettings.monitorEnabled;
+    renderAllControls();
+    await applyDeviceRouting();
+  });
+
   btnRefreshDev.addEventListener('click', async () => {
     const devs = await invoke<DeviceList>('refresh_devices');
     populateDeviceSelects(devs);
@@ -955,6 +1059,10 @@ async function bootstrap() {
   wireEvents();
   requestAnimationFrame(positionTabIndicator);
 
+  if (!currentSettings.onboardingCompleted) {
+    openOnboarding();
+  }
+
   // Silent automatic background update check (4s after launch + every 30 min)
   window.setTimeout(() => void runUpdateCheck(false), 4000);
   window.setInterval(() => void runUpdateCheck(false), 30 * 60 * 1000);
@@ -984,6 +1092,18 @@ async function bootstrap() {
     grStatusText.textContent = `Reducción ${m.gainReductionDb.toFixed(1)} dB`;
     if (m.statusMessage) {
       engineLiveLabel.textContent = m.statusMessage;
+    }
+
+    if (!onboardingOverlay.hidden) {
+      const pct = dbToPct(m.inputDb);
+      onbLevelFill.style.width = `${pct}%`;
+      if (m.inputDb > -45) {
+        onbLevelStatus.textContent = 'Señal detectada';
+        onbLevelStatus.classList.add('live');
+      } else {
+        onbLevelStatus.textContent = 'Esperando voz...';
+        onbLevelStatus.classList.remove('live');
+      }
     }
   });
 

@@ -716,6 +716,42 @@ pub fn run() {
                 *state.tray_mon_item.lock() = Some(mon_item);
             }
 
+            // Centered animated welcome splash on cold start (matches saved theme)
+            let splash_url = format!("splash.html?theme={}", initial_settings.theme);
+            let splash_win = WebviewWindowBuilder::new(
+                &handle,
+                "splash",
+                WebviewUrl::App(splash_url.into()),
+            )
+            .title("Kora Mic")
+            .inner_size(340.0, 280.0)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .center()
+            .build()
+            .ok();
+
+            let reveal_app = handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1620));
+                if let Some(sp) = splash_win {
+                    let _ = sp.close();
+                } else if let Some(sp) = reveal_app.get_webview_window("splash") {
+                    let _ = sp.close();
+                }
+                if let Some(main_win) = reveal_app.get_webview_window("main") {
+                    let _ = main_win.center();
+                    let _ = main_win.show();
+                    let _ = main_win.unminimize();
+                    let _ = main_win.set_focus();
+                    let _ = main_win.emit("main-revealed", ());
+                }
+            });
+
             // Async background audio startup
             let boot_app = handle.clone();
             std::thread::spawn(move || {

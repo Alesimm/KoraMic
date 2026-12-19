@@ -144,7 +144,7 @@
               <div class="settings-update-box">
                 <div class="settings-update-head">
                   <span class="settings-row-title">Actualizaciones</span>
-                  <span id="app-version-label" class="version-tag">v0.8.0</span>
+                  <span id="app-version-label" class="version-tag">v1.0.0</span>
                 </div>
                 <span id="update-status-inline" class="settings-row-sub">Comprobación automática cada 30 min</span>
                 <button id="btn-check-updates" type="button" class="check-update-btn">
@@ -156,6 +156,7 @@
               <div class="settings-divider"></div>
 
               <div class="settings-actions">
+                <button id="btn-rerun-onboarding" type="button" class="settings-action-btn">Repetir bienvenida rápida</button>
                 <button id="btn-refresh-dev" type="button" class="settings-action-btn">Actualizar dispositivos de audio</button>
                 <button id="btn-sound-panel" type="button" class="settings-action-btn">Abrir panel de sonido de Windows</button>
                 <button id="btn-quit-app" type="button" class="settings-action-btn danger">Salir por completo de Kora Mic</button>
@@ -722,6 +723,87 @@
         <strong id="guide-title">Modo Guía activo</strong>
         <span id="guide-desc">Pasa el ratón por cualquier botón, perilla o barra para ver qué hace. Para escucharte al instante, pulsa «Oír en A».</span>
       </aside>
+
+      <!-- 30-Second First-Launch Onboarding Wizard -->
+      <div id="onboarding-overlay" class="onb-overlay" role="dialog" aria-modal="true" aria-labelledby="onb-title" hidden>
+        <div class="onb-card">
+          <div class="onb-head">
+            <div class="onb-brand">
+              <img src="/icons/kora-ink-mic.png" alt="Kora Mic" class="onb-logo" />
+              <div>
+                <h2 id="onb-title">Bienvenido a Kora Mic</h2>
+                <p class="onb-sub">Configuración rápida · 30 segundos</p>
+              </div>
+            </div>
+            <button id="btn-onb-skip" type="button" class="onb-skip-btn">Omitir</button>
+          </div>
+
+          <div class="onb-steps-bar" aria-label="Progreso">
+            <span class="onb-step-dot active" data-step-dot="1"></span>
+            <span class="onb-step-dot" data-step-dot="2"></span>
+            <span class="onb-step-dot" data-step-dot="3"></span>
+            <span id="onb-step-caption" class="onb-step-caption">Paso 1 de 3</span>
+          </div>
+
+          <div class="onb-body">
+            <!-- Step 1: Microphone -->
+            <div class="onb-step active" data-onb-step="1">
+              <h3>1. Elige tu micrófono</h3>
+              <p class="onb-desc">Selecciona el micrófono físico que quieres mejorar y habla un segundo para verificar la señal.</p>
+              <label class="onb-field">
+                <span>Micrófono de entrada</span>
+                <select id="onb-input" class="studio-select"></select>
+              </label>
+              <div class="onb-meter-box">
+                <div class="onb-meter-head">
+                  <span>Prueba en vivo</span>
+                  <span id="onb-level-status" class="onb-meter-badge">Esperando voz...</span>
+                </div>
+                <div class="onb-meter-track">
+                  <div id="onb-level-fill" class="onb-meter-fill"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 2: Outputs -->
+            <div class="onb-step" data-onb-step="2">
+              <h3>2. Configura tus salidas</h3>
+              <p class="onb-desc">Usa tus auriculares para escucharte mientras ajustas y el cable virtual para enviar tu voz limpia a otras apps.</p>
+              <label class="onb-field">
+                <span>Bus A · Tus auriculares (Monitor)</span>
+                <select id="onb-mon-out" class="studio-select"></select>
+              </label>
+              <label class="onb-field">
+                <span>Bus B · Salida virtual (Korabus)</span>
+                <select id="onb-main-out" class="studio-select"></select>
+              </label>
+              <div class="onb-mon-row">
+                <button id="onb-btn-mon" type="button" class="soft-btn led-btn" aria-pressed="false">
+                  <span class="btn-led"></span>
+                  <span>Oír en A (Probar ahora)</span>
+                </button>
+                <span class="onb-tip-inline">En Discord o juegos, elige la salida virtual como micrófono.</span>
+              </div>
+            </div>
+
+            <!-- Step 3: Profile & Tips -->
+            <div class="onb-step" data-onb-step="3">
+              <h3>3. Elige tu estilo inicial</h3>
+              <p class="onb-desc">Puedes cambiar de perfil o crear los tuyos en cualquier momento desde la barra superior.</p>
+              <div id="onb-profiles-grid" class="onb-profiles-grid"></div>
+              <div class="onb-hints">
+                <span><b>Guía:</b> Actívala arriba para ver qué hace cada control.</span>
+                <span><b>Atajos:</b> <kbd>Ctrl+Shift+M</kbd> silencia · <kbd>Ctrl+Shift+P</kbd> cambia perfil.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="onb-footer">
+            <button id="btn-onb-back" type="button" class="onb-ghost-btn" hidden>Atrás</button>
+            <button id="btn-onb-next" type="button" class="onb-primary-btn">Siguiente</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

@@ -12,5 +12,11 @@ export default defineConfig({
   build: {
     target: 'esnext',
     minify: 'esbuild',
+    rollupOptions: {
+      input: {
+        main: 'index.html',
+        splash: 'splash.html',
+      },
+    },
   },
 });

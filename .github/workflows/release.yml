@@ -37,7 +37,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'KoraMic ${{ github.ref_name }}'
-          releaseBody: 'Prototipo funcional de KoraMic para Windows 10/11 (x64).'
+          releaseName: 'Kora Mic ${{ github.ref_name }}'
+          releaseBody: 'Versión oficial de Kora Mic para Windows 10/11 (x64).'
           releaseDraft: false
-          prerelease: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
