@@ -62,6 +62,7 @@ interface AppSettings {
   monitorEnabled: boolean;
   activePreset: string;
   theme: 'light' | 'dark';
+  windowSize?: 'compact' | 'normal' | 'large';
   guideMode: boolean;
   closeToTray: boolean;
   hotkeysEnabled: boolean;
@@ -165,7 +166,6 @@ const btnGuide = el<HTMLButtonElement>('btn-guide');
 const btnSettings = el<HTMLButtonElement>('btn-settings');
 const settingsView = el<HTMLElement>('settings-view');
 const btnSettingsBack = el<HTMLButtonElement>('btn-settings-back');
-const btnSvTray = el<HTMLButtonElement>('btn-sv-tray');
 const btnSvMin = el<HTMLButtonElement>('btn-sv-min');
 const btnSvClose = el<HTMLButtonElement>('btn-sv-close');
 const svSidebarVersion = el<HTMLSpanElement>('sv-sidebar-version');
@@ -331,6 +331,11 @@ function applyThemeAndPrefs() {
   document.documentElement.setAttribute('data-theme', theme);
   btnThemeLight.classList.toggle('active', theme === 'light');
   btnThemeDark.classList.toggle('active', theme === 'dark');
+
+  const winSize = currentSettings.windowSize || 'normal';
+  document.querySelectorAll<HTMLButtonElement>('[data-win-size]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.winSize === winSize);
+  });
 
   const guide = currentSettings.guideMode;
   document.body.classList.toggle('guide-active', guide);
@@ -1218,7 +1223,6 @@ async function runUpdateCheck(manual: boolean) {
 
 function wireEvents() {
   el('btn-win-min').addEventListener('click', () => void invoke('window_minimize'));
-  el('btn-tray').addEventListener('click', () => void invoke('minimize_to_tray'));
   el('btn-win-close').addEventListener('click', () => void invoke('handle_close_action'));
   btnResetClip.addEventListener('click', () => void invoke('reset_clip'));
 
@@ -1296,7 +1300,6 @@ function wireEvents() {
   btnSettingsBack.addEventListener('click', () => closeSettingsView());
   btnSvClose.addEventListener('click', () => closeSettingsView());
   btnSvMin.addEventListener('click', () => void invoke('window_minimize'));
-  btnSvTray.addEventListener('click', () => void invoke('minimize_to_tray'));
 
   document.querySelectorAll<HTMLButtonElement>('[data-sv-tab]').forEach((tabBtn) => {
     tabBtn.addEventListener('click', () => {
@@ -1314,6 +1317,15 @@ function wireEvents() {
 
   btnThemeLight.addEventListener('click', () => { currentSettings.theme = 'light'; savePrefs(); });
   btnThemeDark.addEventListener('click', () => { currentSettings.theme = 'dark'; savePrefs(); });
+  document.querySelectorAll<HTMLButtonElement>('[data-win-size]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = (btn.dataset.winSize || 'normal') as 'compact' | 'normal' | 'large';
+      currentSettings.windowSize = next;
+      applyThemeAndPrefs();
+      void invoke('set_window_size', { windowSize: next });
+      requestAnimationFrame(positionTabIndicator);
+    });
+  });
   swGuide.addEventListener('click', () => { currentSettings.guideMode = !currentSettings.guideMode; savePrefs(); });
   swCloseTray.addEventListener('click', () => { currentSettings.closeToTray = !currentSettings.closeToTray; savePrefs(); });
 
@@ -1512,9 +1524,34 @@ async function bootstrap() {
   wireEvents();
   requestAnimationFrame(positionTabIndicator);
 
+  // If recreated from tray, reveal smoothly ONLY after theme & controls are painted (zero white flash)
+  if (new URLSearchParams(window.location.search).get('wake') === '1') {
+    const frame = document.querySelector<HTMLElement>('.app-frame');
+    if (frame) {
+      frame.classList.remove('waking');
+      void frame.offsetWidth;
+      frame.classList.add('waking');
+    }
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        void invoke('reveal_main_window');
+      });
+    });
+  }
+
   if (!currentSettings.onboardingCompleted) {
     openOnboarding();
   }
+
+  await listen('window-wake', () => {
+    const frame = document.querySelector<HTMLElement>('.app-frame');
+    if (frame) {
+      frame.classList.remove('waking');
+      void frame.offsetWidth;
+      frame.classList.add('waking');
+    }
+    requestAnimationFrame(positionTabIndicator);
+  });
 
   // Silent automatic background update check (4s after launch + every 30 min)
   window.setTimeout(() => void runUpdateCheck(false), 4000);

@@ -18,7 +18,7 @@ use audio::dsp::{AtomicDspParams, DspParams};
 use audio::engine::{list_devices, AudioEngine, DeviceList, MeterSnapshot};
 use settings::{
     apply_smart_device_defaults, builtin_presets, load_saved_settings_fast, save_settings,
-    AppSettings, AutoProfileRule, PresetDef,
+    window_size_dims, AppSettings, AutoProfileRule, PresetDef,
 };
 
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
@@ -57,25 +57,91 @@ struct AppState {
     tray_mon_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
+fn theme_bg_color(theme: &str) -> tauri::window::Color {
+    if theme == "dark" {
+        tauri::window::Color(22, 23, 26, 255) // #16171a
+    } else {
+        tauri::window::Color(231, 231, 228, 255) // #e7e7e4
+    }
+}
+
 fn show_or_recreate_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        let _ = win.emit("window-wake", ());
         return;
     }
 
-    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let (theme, win_size) = {
+        let st = app.state::<AppState>();
+        let s = st.settings.lock();
+        (s.theme.clone(), s.window_size.clone())
+    };
+    let (w, h) = window_size_dims(&win_size);
+    let url = format!("index.html?theme={theme}&wake=1");
+
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(url.into()))
         .title("Kora Mic")
-        .inner_size(984.0, 598.0)
+        .inner_size(w, h)
         .min_inner_size(960.0, 580.0)
         .resizable(false)
         .decorations(false)
+        .background_color(theme_bg_color(&theme))
+        .visible(false)
         .center();
 
-    if let Ok(win) = builder.build() {
-        let _ = win.set_focus();
+    if builder.build().is_ok() {
+        // Fallback reveal in case frontend signal is delayed
+        let fallback_app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(450));
+            if let Some(win) = fallback_app.get_webview_window("main") {
+                if !win.is_visible().unwrap_or(true) {
+                    let _ = win.center();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+        });
     }
+}
+
+#[tauri::command]
+fn reveal_main_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if !win.is_visible().unwrap_or(false) {
+            let _ = win.center();
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        }
+    }
+}
+
+#[tauri::command]
+fn set_window_size(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    window_size: String,
+) -> Result<(), String> {
+    let normalized = match window_size.as_str() {
+        "compact" => "compact",
+        "large" => "large",
+        _ => "normal",
+    };
+    let (w, h) = window_size_dims(normalized);
+    {
+        let mut s = state.settings.lock();
+        s.window_size = normalized.to_string();
+        save_settings(&s)?;
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+        let _ = win.center();
+    }
+    Ok(())
 }
 
 fn sync_tray_checks(state: &AppState) {
@@ -160,16 +226,24 @@ fn persist_settings(state: tauri::State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn update_preferences(
+    app: AppHandle,
     state: tauri::State<'_, AppState>,
     theme: String,
     guide_mode: bool,
     close_to_tray: bool,
 ) -> Result<(), String> {
-    let mut s = state.settings.lock();
-    s.theme = if theme == "dark" { "dark".to_string() } else { "light".to_string() };
-    s.guide_mode = guide_mode;
-    s.close_to_tray = close_to_tray;
-    save_settings(&s)
+    let next_theme = if theme == "dark" { "dark" } else { "light" };
+    {
+        let mut s = state.settings.lock();
+        s.theme = next_theme.to_string();
+        s.guide_mode = guide_mode;
+        s.close_to_tray = close_to_tray;
+        save_settings(&s)?;
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_background_color(Some(theme_bg_color(next_theme)));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -645,6 +719,8 @@ pub fn run() {
             import_profile_json,
             reset_clip,
             minimize_to_tray,
+            reveal_main_window,
+            set_window_size,
             handle_close_action,
             window_minimize,
             quit_app,
@@ -751,6 +827,14 @@ pub fn run() {
                 *state.tray_icon.lock() = Some(tray);
                 *state.tray_mute_item.lock() = Some(mute_item);
                 *state.tray_mon_item.lock() = Some(mon_item);
+            }
+
+            // Sync initial main window size & native background color to saved preferences
+            if let Some(main_win) = handle.get_webview_window("main") {
+                let (w, h) = window_size_dims(&initial_settings.window_size);
+                let _ = main_win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(w, h)));
+                let _ = main_win.set_background_color(Some(theme_bg_color(&initial_settings.theme)));
+                let _ = main_win.center();
             }
 
             // Centered animated welcome splash on cold start (matches saved theme)

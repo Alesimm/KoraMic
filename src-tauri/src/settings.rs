@@ -12,6 +12,18 @@ fn default_theme() -> String {
     "light".to_string()
 }
 
+fn default_window_size() -> String {
+    "normal".to_string()
+}
+
+pub fn window_size_dims(preset: &str) -> (f64, f64) {
+    match preset {
+        "compact" => (984.0, 600.0),
+        "large" => (1280.0, 760.0),
+        _ => (1120.0, 680.0),
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -77,6 +89,8 @@ pub struct AppSettings {
     pub active_preset: String,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_window_size")]
+    pub window_size: String,
     #[serde(default)]
     pub guide_mode: bool,
     #[serde(default = "default_true")]
@@ -112,6 +126,7 @@ impl Default for AppSettings {
             monitor_enabled: false,
             active_preset: "my-voice".to_string(),
             theme: "light".to_string(),
+            window_size: default_window_size(),
             guide_mode: false,
             close_to_tray: true,
             hotkeys_enabled: true,

@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kora Mic</title>
+    <script>
+      (function () {
+        var q = new URLSearchParams(window.location.search);
+        var t = q.get('theme');
+        if (t === 'dark' || t === 'light') {
+          document.documentElement.setAttribute('data-theme', t);
+        }
+      })();
+    </script>
   </head>
   <body>
     <div class="app-frame">
@@ -82,15 +91,6 @@
           </button>
 
           <span class="top-sep"></span>
-          <button
-            id="btn-tray"
-            type="button"
-            class="win-text-btn"
-            data-guide-title="Enviar a la bandeja"
-            data-guide-desc="Cierra esta ventana para ahorrar memoria mientras tu micrófono sigue activo y procesado en segundo plano."
-          >
-            Bandeja
-          </button>
           <button id="btn-win-min" type="button" class="win-sym-btn" title="Minimizar">–</button>
           <button id="btn-win-close" type="button" class="win-sym-btn" title="Cerrar">×</button>
         </div>
@@ -635,7 +635,6 @@
             <h1 class="sv-header-title" data-tauri-drag-region>Configuración</h1>
           </div>
           <div class="topbar-actions">
-            <button id="btn-sv-tray" type="button" class="win-text-btn">Bandeja</button>
             <button id="btn-sv-min" type="button" class="win-sym-btn" title="Minimizar">–</button>
             <button id="btn-sv-close" type="button" class="win-sym-btn" title="Volver a la consola">×</button>
           </div>
@@ -668,7 +667,7 @@
             <div class="sv-sidebar-foot">
               <div class="sv-meta-row">
                 <span>Kora Mic</span>
-                <span id="sv-sidebar-version" class="version-tag">v1.0.1</span>
+                <span id="sv-sidebar-version" class="version-tag">v1.0.2</span>
               </div>
               <button id="btn-quit-app" type="button" class="sv-quit-btn">Salir por completo</button>
             </div>
@@ -691,6 +690,20 @@
                   <div class="theme-segmented sv-seg" role="group" aria-label="Tema de la interfaz">
                     <button id="btn-theme-light" type="button" class="seg-btn active">Claro</button>
                     <button id="btn-theme-dark" type="button" class="seg-btn">Oscuro</button>
+                  </div>
+                </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Tamaño de ventana</span>
+                    <span class="sv-row-sub">Ajusta el espacio visual según tu monitor (se aplica al instante).</span>
+                  </div>
+                  <div class="theme-segmented sv-seg-3" role="group" aria-label="Tamaño de ventana">
+                    <button id="btn-size-compact" type="button" class="seg-btn" data-win-size="compact">Compacto</button>
+                    <button id="btn-size-normal" type="button" class="seg-btn active" data-win-size="normal">Normal</button>
+                    <button id="btn-size-large" type="button" class="seg-btn" data-win-size="large">Amplio</button>
                   </div>
                 </div>
 
@@ -884,7 +897,7 @@
                   <div>
                     <div class="sv-inline-title">
                       <span class="sv-row-title">Versión instalada</span>
-                      <span id="app-version-label" class="version-tag">v1.0.1</span>
+                      <span id="app-version-label" class="version-tag">v1.0.2</span>
                     </div>
                     <span id="update-status-inline" class="sv-row-sub">Comprobación automática cada 30 minutos</span>
                   </div>
