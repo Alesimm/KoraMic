@@ -12,12 +12,13 @@ use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use audio::dsp::{AtomicDspParams, DspParams};
 use audio::engine::{list_devices, AudioEngine, DeviceList, MeterSnapshot};
 use settings::{
     apply_smart_device_defaults, builtin_presets, load_saved_settings_fast, save_settings,
-    AppSettings, PresetDef,
+    AppSettings, AutoProfileRule, PresetDef,
 };
 
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
@@ -386,6 +387,173 @@ async fn install_update(
     updater::open_url(&release_url)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyToastPayload {
+    pub title: String,
+    pub subtitle: String,
+}
+
+fn toggle_mute_shared(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (muted, snapshot) = {
+        let mut s = state.settings.lock();
+        s.dsp.muted = !s.dsp.muted;
+        state.engine.params.update(&s.dsp);
+        let _ = save_settings(&s);
+        (s.dsp.muted, s.clone())
+    };
+    sync_tray_checks(&state);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.emit("settings-sync", snapshot);
+        let _ = win.emit(
+            "hotkey-toast",
+            HotkeyToastPayload {
+                title: if muted {
+                    "Micrófono silenciado".to_string()
+                } else {
+                    "Micrófono activo".to_string()
+                },
+                subtitle: "Atajo global".to_string(),
+            },
+        );
+    }
+}
+
+fn cycle_profile_shared(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (next_name, snapshot) = {
+        let mut s = state.settings.lock();
+        if s.profiles.is_empty() {
+            return;
+        }
+        let cur_idx = s
+            .profiles
+            .iter()
+            .position(|p| p.id == s.active_preset)
+            .unwrap_or(s.profiles.len() - 1);
+        let next_idx = (cur_idx + 1) % s.profiles.len();
+        let next_prof = s.profiles[next_idx].clone();
+        let mut next_dsp = next_prof.dsp;
+        next_dsp.muted = s.dsp.muted;
+        next_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
+        next_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
+        next_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
+        state.engine.params.update(&next_dsp);
+        s.dsp = next_dsp;
+        s.active_preset = next_prof.id;
+        let _ = save_settings(&s);
+        (next_prof.name, s.clone())
+    };
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.emit("settings-sync", snapshot);
+        let _ = win.emit(
+            "hotkey-toast",
+            HotkeyToastPayload {
+                title: format!("Perfil: {next_name}"),
+                subtitle: "Cambiado con atajo global".to_string(),
+            },
+        );
+    }
+}
+
+fn register_configured_shortcuts(app: &AppHandle) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+
+    let (enabled, mute_str, prof_str) = {
+        let s = app.state::<AppState>().settings.lock().clone();
+        (s.hotkeys_enabled, s.hotkey_mute, s.hotkey_profile)
+    };
+    if !enabled {
+        return Ok(());
+    }
+
+    let mut errors = Vec::new();
+    let mute_trim = mute_str.trim();
+    if !mute_trim.is_empty() {
+        match mute_trim.parse::<Shortcut>() {
+            Ok(sc) => {
+                if let Err(e) = gs.on_shortcut(sc, |app, _, ev| {
+                    if ev.state() == ShortcutState::Pressed {
+                        toggle_mute_shared(app);
+                    }
+                }) {
+                    errors.push(format!("Mute ({mute_trim}): {e}"));
+                }
+            }
+            Err(e) => errors.push(format!("Formato inválido en Mute ({mute_trim}): {e}")),
+        }
+    }
+
+    let prof_trim = prof_str.trim();
+    if !prof_trim.is_empty() && !prof_trim.eq_ignore_ascii_case(mute_trim) {
+        match prof_trim.parse::<Shortcut>() {
+            Ok(sc) => {
+                if let Err(e) = gs.on_shortcut(sc, |app, _, ev| {
+                    if ev.state() == ShortcutState::Pressed {
+                        cycle_profile_shared(app);
+                    }
+                }) {
+                    errors.push(format!("Perfil ({prof_trim}): {e}"));
+                }
+            }
+            Err(e) => errors.push(format!("Formato inválido en Perfil ({prof_trim}): {e}")),
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join(" · "))
+    }
+}
+
+fn list_running_processes_lower() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let out = std::process::Command::new("tasklist")
+            .args(["/FO", "CSV", "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        if let Ok(o) = out {
+            return String::from_utf8_lossy(&o.stdout).to_lowercase();
+        }
+    }
+    String::new()
+}
+
+#[tauri::command]
+fn update_automation_settings(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    hotkeys_enabled: bool,
+    hotkey_mute: String,
+    hotkey_profile: String,
+    auto_profile_enabled: bool,
+    auto_profile_rules: Vec<AutoProfileRule>,
+) -> Result<(), String> {
+    {
+        let mut s = state.settings.lock();
+        s.hotkeys_enabled = hotkeys_enabled;
+        s.hotkey_mute = hotkey_mute.trim().to_string();
+        s.hotkey_profile = hotkey_profile.trim().to_string();
+        s.auto_profile_enabled = auto_profile_enabled;
+        s.auto_profile_rules = auto_profile_rules;
+        save_settings(&s)?;
+    }
+    register_configured_shortcuts(&app)
+}
+
+#[tauri::command]
+fn complete_onboarding(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mut s = state.settings.lock();
+    s.onboarding_completed = true;
+    save_settings(&s)
+}
+
 #[tauri::command]
 fn open_windows_sound_panel() -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -421,6 +589,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_or_recreate_main_window(app);
         }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
@@ -429,6 +598,8 @@ pub fn run() {
             update_dsp_live,
             persist_settings,
             update_preferences,
+            update_automation_settings,
+            complete_onboarding,
             apply_preset,
             create_profile,
             delete_profile,
@@ -579,6 +750,74 @@ pub fn run() {
                             status_message,
                         },
                     );
+                }
+            });
+
+            // Register configured global hotkeys (safe Windows RegisterHotKey API)
+            let _ = register_configured_shortcuts(&handle);
+
+            // Optional background auto-profile watcher (disabled by default)
+            let auto_app = handle.clone();
+            std::thread::spawn(move || {
+                let mut last_matched_id: Option<String> = None;
+                loop {
+                    std::thread::sleep(Duration::from_secs(4));
+                    let (enabled, rules) = {
+                        let st = auto_app.state::<AppState>();
+                        let s = st.settings.lock();
+                        (s.auto_profile_enabled, s.auto_profile_rules.clone())
+                    };
+                    if !enabled || rules.is_empty() {
+                        last_matched_id = None;
+                        continue;
+                    }
+                    let procs = list_running_processes_lower();
+                    let matched = rules.iter().find(|r| {
+                        let p = r.process_name.trim().to_lowercase();
+                        !p.is_empty() && procs.contains(&p)
+                    });
+                    if let Some(rule) = matched {
+                        if last_matched_id.as_deref() != Some(rule.profile_id.as_str()) {
+                            last_matched_id = Some(rule.profile_id.clone());
+                            let state = auto_app.state::<AppState>();
+                            let applied = {
+                                let mut s = state.settings.lock();
+                                if let Some(prof) = s
+                                    .profiles
+                                    .iter()
+                                    .find(|p| p.id == rule.profile_id)
+                                    .cloned()
+                                {
+                                    let mut next_dsp = prof.dsp;
+                                    next_dsp.muted = s.dsp.muted;
+                                    next_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
+                                    next_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
+                                    next_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
+                                    state.engine.params.update(&next_dsp);
+                                    s.dsp = next_dsp;
+                                    s.active_preset = prof.id;
+                                    let _ = save_settings(&s);
+                                    Some((prof.name, s.clone()))
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some((pname, snap)) = applied {
+                                if let Some(win) = auto_app.get_webview_window("main") {
+                                    let _ = win.emit("settings-sync", snap);
+                                    let _ = win.emit(
+                                        "hotkey-toast",
+                                        HotkeyToastPayload {
+                                            title: format!("Perfil automático: {pname}"),
+                                            subtitle: format!("Detectado {}", rule.process_name),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    } else {
+                        last_matched_id = None;
+                    }
                 }
             });
 

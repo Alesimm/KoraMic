@@ -112,10 +112,39 @@
 
               <div class="settings-divider"></div>
 
+              <div class="settings-row">
+                <div>
+                  <span class="settings-row-title">Atajos globales</span>
+                  <span class="settings-row-sub">Mute y perfil desde cualquier juego</span>
+                </div>
+                <button id="sw-hotkeys" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+              </div>
+              <div class="hotkey-fields" id="hotkey-fields">
+                <label class="hk-row">
+                  <span>Silenciar</span>
+                  <input id="input-hk-mute" type="text" value="Ctrl+Shift+M" placeholder="Ctrl+Shift+M" />
+                </label>
+                <label class="hk-row">
+                  <span>Siguiente perfil</span>
+                  <input id="input-hk-profile" type="text" value="Ctrl+Shift+P" placeholder="Ctrl+Shift+P" />
+                </label>
+              </div>
+
+              <div class="settings-row">
+                <div>
+                  <span class="settings-row-title">Cambio automático de perfil</span>
+                  <span class="settings-row-sub">Cambia perfil según la app abierta</span>
+                </div>
+                <button id="sw-auto-profile" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+              </div>
+              <button id="btn-save-automation" type="button" class="check-update-btn">Guardar atajos y reglas</button>
+
+              <div class="settings-divider"></div>
+
               <div class="settings-update-box">
                 <div class="settings-update-head">
                   <span class="settings-row-title">Actualizaciones</span>
-                  <span id="app-version-label" class="version-tag">v0.7.1</span>
+                  <span id="app-version-label" class="version-tag">v0.8.0</span>
                 </div>
                 <span id="update-status-inline" class="settings-row-sub">Comprobación automática cada 30 min</span>
                 <button id="btn-check-updates" type="button" class="check-update-btn">

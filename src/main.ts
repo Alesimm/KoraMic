@@ -48,6 +48,11 @@ interface PresetDef {
   dsp: DspParams;
 }
 
+interface AutoProfileRule {
+  processName: string;
+  profileId: string;
+}
+
 interface AppSettings {
   inputDevice: string;
   mainOutputDevice: string;
@@ -57,6 +62,12 @@ interface AppSettings {
   theme: 'light' | 'dark';
   guideMode: boolean;
   closeToTray: boolean;
+  hotkeysEnabled: boolean;
+  hotkeyMute: string;
+  hotkeyProfile: string;
+  autoProfileEnabled: boolean;
+  autoProfileRules: AutoProfileRule[];
+  onboardingCompleted: boolean;
   profiles: PresetDef[];
   dsp: DspParams;
 }
@@ -146,6 +157,11 @@ const btnThemeLight = el<HTMLButtonElement>('btn-theme-light');
 const btnThemeDark = el<HTMLButtonElement>('btn-theme-dark');
 const swGuide = el<HTMLButtonElement>('sw-guide');
 const swCloseTray = el<HTMLButtonElement>('sw-close-tray');
+const swHotkeys = el<HTMLButtonElement>('sw-hotkeys');
+const swAutoProfile = el<HTMLButtonElement>('sw-auto-profile');
+const inputHkMute = el<HTMLInputElement>('input-hk-mute');
+const inputHkProfile = el<HTMLInputElement>('input-hk-profile');
+const btnSaveAutomation = el<HTMLButtonElement>('btn-save-automation');
 const btnRefreshDev = el<HTMLButtonElement>('btn-refresh-dev');
 const btnSoundPanel = el<HTMLButtonElement>('btn-sound-panel');
 const btnQuitApp = el<HTMLButtonElement>('btn-quit-app');
@@ -268,6 +284,10 @@ function applyThemeAndPrefs() {
   guideBar.hidden = !guide;
 
   swCloseTray.setAttribute('aria-checked', String(currentSettings.closeToTray));
+  swHotkeys.setAttribute('aria-checked', String(currentSettings.hotkeysEnabled ?? true));
+  swAutoProfile.setAttribute('aria-checked', String(Boolean(currentSettings.autoProfileEnabled)));
+  inputHkMute.value = currentSettings.hotkeyMute || 'Ctrl+Shift+M';
+  inputHkProfile.value = currentSettings.hotkeyProfile || 'Ctrl+Shift+P';
 }
 
 function savePrefs() {
@@ -798,6 +818,31 @@ function wireEvents() {
   btnThemeDark.addEventListener('click', () => { currentSettings.theme = 'dark'; savePrefs(); });
   swGuide.addEventListener('click', () => { currentSettings.guideMode = !currentSettings.guideMode; savePrefs(); });
   swCloseTray.addEventListener('click', () => { currentSettings.closeToTray = !currentSettings.closeToTray; savePrefs(); });
+  swHotkeys.addEventListener('click', () => {
+    currentSettings.hotkeysEnabled = !(currentSettings.hotkeysEnabled ?? true);
+    applyThemeAndPrefs();
+  });
+  swAutoProfile.addEventListener('click', () => {
+    currentSettings.autoProfileEnabled = !currentSettings.autoProfileEnabled;
+    applyThemeAndPrefs();
+  });
+  btnSaveAutomation.addEventListener('click', async () => {
+    currentSettings.hotkeyMute = inputHkMute.value.trim();
+    currentSettings.hotkeyProfile = inputHkProfile.value.trim();
+    try {
+      await invoke('update_automation_settings', {
+        hotkeysEnabled: currentSettings.hotkeysEnabled ?? true,
+        hotkeyMute: currentSettings.hotkeyMute,
+        hotkeyProfile: currentSettings.hotkeyProfile,
+        autoProfileEnabled: Boolean(currentSettings.autoProfileEnabled),
+        autoProfileRules: currentSettings.autoProfileRules ?? [],
+      });
+      closeSettingsPanel();
+      showUpdateToast('Atajos y reglas guardados', 'Cambios aplicados al instante', false, 2600);
+    } catch (err) {
+      showUpdateToast('Aviso en atajos', String(err), false, 4000);
+    }
+  });
   btnRefreshDev.addEventListener('click', async () => {
     const devs = await invoke<DeviceList>('refresh_devices');
     populateDeviceSelects(devs);
@@ -946,6 +991,10 @@ async function bootstrap() {
     currentSettings = event.payload;
     applyThemeAndPrefs();
     renderAllControls();
+  });
+
+  await listen<{ title: string; subtitle: string }>('hotkey-toast', (event) => {
+    showUpdateToast(event.payload.title, event.payload.subtitle, false, 2200);
   });
 }
 

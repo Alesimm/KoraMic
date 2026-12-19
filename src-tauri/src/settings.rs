@@ -16,6 +16,38 @@ fn default_true() -> bool {
     true
 }
 
+fn default_hotkey_mute() -> String {
+    "Ctrl+Shift+M".to_string()
+}
+
+fn default_hotkey_profile() -> String {
+    "Ctrl+Shift+P".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoProfileRule {
+    pub process_name: String,
+    pub profile_id: String,
+}
+
+pub fn default_auto_profile_rules() -> Vec<AutoProfileRule> {
+    vec![
+        AutoProfileRule {
+            process_name: "discord.exe".to_string(),
+            profile_id: "discord".to_string(),
+        },
+        AutoProfileRule {
+            process_name: "zoom.exe".to_string(),
+            profile_id: "meeting".to_string(),
+        },
+        AutoProfileRule {
+            process_name: "ms-teams.exe".to_string(),
+            profile_id: "meeting".to_string(),
+        },
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetDef {
@@ -39,6 +71,18 @@ pub struct AppSettings {
     pub guide_mode: bool,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub hotkeys_enabled: bool,
+    #[serde(default = "default_hotkey_mute")]
+    pub hotkey_mute: String,
+    #[serde(default = "default_hotkey_profile")]
+    pub hotkey_profile: String,
+    #[serde(default)]
+    pub auto_profile_enabled: bool,
+    #[serde(default = "default_auto_profile_rules")]
+    pub auto_profile_rules: Vec<AutoProfileRule>,
+    #[serde(default)]
+    pub onboarding_completed: bool,
     #[serde(default = "builtin_presets")]
     pub profiles: Vec<PresetDef>,
     pub dsp: DspParams,
@@ -60,6 +104,12 @@ impl Default for AppSettings {
             theme: "light".to_string(),
             guide_mode: false,
             close_to_tray: true,
+            hotkeys_enabled: true,
+            hotkey_mute: default_hotkey_mute(),
+            hotkey_profile: default_hotkey_profile(),
+            auto_profile_enabled: false,
+            auto_profile_rules: default_auto_profile_rules(),
+            onboarding_completed: false,
             profiles,
             dsp: initial_dsp,
         }

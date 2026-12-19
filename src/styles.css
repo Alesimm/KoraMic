@@ -606,6 +606,39 @@ body {
   color: var(--danger);
 }
 
+.hotkey-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.hk-row input {
+  width: 122px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+  outline: none;
+}
+
+.hk-row input:focus {
+  border-color: var(--accent);
+}
+
 /* Update section inside Settings dropdown */
 .settings-update-box {
   display: flex;
