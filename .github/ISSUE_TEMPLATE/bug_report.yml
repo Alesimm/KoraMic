@@ -36,4 +36,4 @@ body:
     id: devices
     attributes:
       label: Micrófono / auriculares / cable virtual (opcional)
-      placeholder: ej. HyperX Cloud III + VB-Audio Virtual Cable
+      placeholder: ej. Micrófono USB + VB-Audio Virtual Cable

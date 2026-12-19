@@ -2,7 +2,7 @@
 name = "koramic"
 version = "1.0.2"
 description = "KoraMic — Ultra-lightweight Rust + Tauri v2 voice & microphone console"
-authors = ["Alexander (Alesimm)"]
+authors = ["Alesimm"]
 license = "MIT"
 edition = "2021"
 

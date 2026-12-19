@@ -326,13 +326,7 @@ pub fn load_saved_settings_fast() -> (AppSettings, bool) {
 
 pub fn apply_smart_device_defaults(settings: &mut AppSettings, devices: &DeviceList) {
     if settings.input_device == "default" {
-        if let Some(hyperx) = devices
-            .inputs
-            .iter()
-            .find(|d| d.name.to_lowercase().contains("hyperx"))
-        {
-            settings.input_device = hyperx.name.clone();
-        } else if let Some(def) = devices.inputs.iter().find(|d| d.is_default) {
+        if let Some(def) = devices.inputs.iter().find(|d| d.is_default) {
             settings.input_device = def.name.clone();
         }
     }

@@ -550,7 +550,7 @@ impl VoiceProcessor {
             || (p.tone_x - self.last_tone_x).abs() > 0.001
             || (p.tone_y - self.last_tone_y).abs() > 0.001
         {
-            // Expressive Voicemeeter-inspired vocal color sculpting:
+            // Expressive vocal color sculpting:
             // X: -1 (Cálido / deep warm bass) <-> +1 (Brillo / crisp bright air)
             // Y: -1 (Suave / relaxed mellow)  <-> +1 (Presencia / bold forward voice)
             let low_db = (-p.tone_x * 14.5) + (p.tone_y * 2.5);
