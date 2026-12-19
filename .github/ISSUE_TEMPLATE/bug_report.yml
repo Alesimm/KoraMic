@@ -1,0 +1,39 @@
+name: Reportar un error
+description: Informa sobre un problema o comportamiento inesperado en Kora Mic
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versión de Kora Mic
+      placeholder: ej. v1.0.2
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Versión de Windows
+      placeholder: ej. Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducir
+      placeholder: |
+        1. Abrir Kora Mic
+        2. Ir a ...
+        3. Observar que ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Comportamiento esperado
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Micrófono / auriculares / cable virtual (opcional)
+      placeholder: ej. HyperX Cloud III + VB-Audio Virtual Cable

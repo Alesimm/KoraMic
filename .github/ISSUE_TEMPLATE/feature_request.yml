@@ -1,0 +1,16 @@
+name: Sugerir una mejora
+description: Propón una nueva función o ajuste de diseño para Kora Mic
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría añadir o mejorar?
+      placeholder: Describe la idea de forma clara y sencilla...
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: ¿Para qué te ayudaría?
+      placeholder: ej. para Discord, streaming, juegos, reuniones...

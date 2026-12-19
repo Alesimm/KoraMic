@@ -3,7 +3,16 @@ node_modules/
 dist/
 dist-desktop/
 src-tauri/target/
+
+# Temporary files & logs
 *.log
 *.zip
+*.tmp
+*.bak
+
+# OS & editor files
 .DS_Store
 Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
