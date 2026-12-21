@@ -1,5 +1,6 @@
 //! Persistent user settings and customizable voice profiles for Kora Mic.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use directories::ProjectDirs;
@@ -102,7 +103,13 @@ pub struct AppSettings {
     #[serde(default = "default_hotkey_profile")]
     pub hotkey_profile: String,
     #[serde(default)]
+    pub profile_hotkeys: BTreeMap<String, String>,
+    #[serde(default)]
     pub auto_profile_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_profile_revert: bool,
+    #[serde(default)]
+    pub auto_profile_base_profile: Option<String>,
     #[serde(default = "default_auto_profile_rules")]
     pub auto_profile_rules: Vec<AutoProfileRule>,
     #[serde(default)]
@@ -132,7 +139,10 @@ impl Default for AppSettings {
             hotkeys_enabled: true,
             hotkey_mute: default_hotkey_mute(),
             hotkey_profile: default_hotkey_profile(),
+            profile_hotkeys: BTreeMap::new(),
             auto_profile_enabled: false,
+            auto_profile_revert: true,
+            auto_profile_base_profile: None,
             auto_profile_rules: default_auto_profile_rules(),
             onboarding_completed: false,
             profiles,
@@ -296,9 +306,13 @@ pub fn builtin_presets() -> Vec<PresetDef> {
     ]
 }
 
-fn config_path() -> Option<PathBuf> {
+pub fn config_path() -> Option<PathBuf> {
     ProjectDirs::from("com", "koramic", "KoraMic")
         .map(|dirs| dirs.config_dir().join("settings.json"))
+}
+
+pub fn config_dir() -> Option<PathBuf> {
+    ProjectDirs::from("com", "koramic", "KoraMic").map(|dirs| dirs.config_dir().to_path_buf())
 }
 
 pub fn load_saved_settings_fast() -> (AppSettings, bool) {

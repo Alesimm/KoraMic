@@ -68,7 +68,10 @@ interface AppSettings {
   hotkeysEnabled: boolean;
   hotkeyMute: string;
   hotkeyProfile: string;
+  profileHotkeys?: Record<string, string>;
   autoProfileEnabled: boolean;
+  autoProfileRevert?: boolean;
+  autoProfileBaseProfile?: string | null;
   autoProfileRules: AutoProfileRule[];
   onboardingCompleted: boolean;
   profiles: PresetDef[];
@@ -178,6 +181,7 @@ const btnThemeLight = el<HTMLButtonElement>('btn-theme-light');
 const btnThemeDark = el<HTMLButtonElement>('btn-theme-dark');
 const swGuide = el<HTMLButtonElement>('sw-guide');
 const swCloseTray = el<HTMLButtonElement>('sw-close-tray');
+const swStartup = el<HTMLButtonElement>('sw-startup');
 const swHotkeys = el<HTMLButtonElement>('sw-hotkeys');
 const hkCardsWrap = el<HTMLDivElement>('hk-cards-wrap');
 const btnRecMute = el<HTMLButtonElement>('btn-rec-mute');
@@ -186,8 +190,11 @@ const btnClearMute = el<HTMLButtonElement>('btn-clear-mute');
 const btnClearProfile = el<HTMLButtonElement>('btn-clear-profile');
 const btnResetHotkeys = el<HTMLButtonElement>('btn-reset-hotkeys');
 const hkStatusMsg = el<HTMLSpanElement>('hk-status-msg');
+const hkProfilesList = el<HTMLDivElement>('hk-profiles-list');
 
 const swAutoProfile = el<HTMLButtonElement>('sw-auto-profile');
+const swAutoRevert = el<HTMLButtonElement>('sw-auto-revert');
+const selAutoBase = el<HTMLSelectElement>('sel-auto-base');
 const btnToggleAddApp = el<HTMLButtonElement>('btn-toggle-add-app');
 const svAddAppPanel = el<HTMLDivElement>('sv-add-app-panel');
 const btnCloseAddApp = el<HTMLButtonElement>('btn-close-add-app');
@@ -202,9 +209,10 @@ const svRulesList = el<HTMLDivElement>('sv-rules-list');
 const btnRerunOnboarding = el<HTMLButtonElement>('btn-rerun-onboarding');
 const btnRefreshDev = el<HTMLButtonElement>('btn-refresh-dev');
 const btnSoundPanel = el<HTMLButtonElement>('btn-sound-panel');
+const btnOpenConfigDir = el<HTMLButtonElement>('btn-open-config-dir');
 const btnQuitApp = el<HTMLButtonElement>('btn-quit-app');
 
-let recordingHotkeyTarget: 'mute' | 'profile' | null = null;
+let recordingHotkeyTarget: string | null = null;
 
 // Onboarding wizard elements
 const onboardingOverlay = el<HTMLDivElement>('onboarding-overlay');
@@ -249,6 +257,10 @@ const btnMute = el<HTMLButtonElement>('btn-mute');
 const btnGateToggle = el<HTMLButtonElement>('btn-gate-toggle');
 const btnLimiterToggle = el<HTMLButtonElement>('btn-limiter-toggle');
 const btnRnnoiseToggle = el<HTMLButtonElement>('btn-rnnoise-toggle');
+const rnnoiseExtra = el<HTMLDivElement>('rnnoise-extra');
+const rngRnnoiseAmount = el<HTMLInputElement>('rng-rnnoise-amount');
+const valRnnoiseAmount = el<HTMLSpanElement>('val-rnnoise-amount');
+const rnnoiseSrWarn = el<HTMLDivElement>('rnnoise-sr-warn');
 const btnRadioToggle = el<HTMLButtonElement>('btn-radio-toggle');
 
 const tonePad = el<HTMLDivElement>('tone-pad');
@@ -285,6 +297,15 @@ const ZONE_LABELS: Record<MeterSnapshot['zone'], string> = {
   hot: 'Nivel fuerte',
   clip: 'Saturando',
 };
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function fmtSigned(v: number, digits = 1): string {
   if (Math.abs(v) < 0.05) return (0).toFixed(digits);
@@ -352,9 +373,27 @@ function applyThemeAndPrefs() {
   swAutoProfile.setAttribute('aria-checked', String(autoOn));
   svAutoPill.textContent = autoOn ? 'On' : 'Off';
   svAutoPill.classList.toggle('on', autoOn);
+  swAutoRevert.setAttribute('aria-checked', String(currentSettings.autoProfileRevert ?? true));
 
+  renderAutoBaseSelect();
   renderHotkeyButtons();
   updateAudioSummary();
+}
+
+function renderAutoBaseSelect() {
+  selAutoBase.innerHTML = '';
+  const prevOpt = document.createElement('option');
+  prevOpt.value = '';
+  prevOpt.textContent = 'Perfil anterior';
+  selAutoBase.appendChild(prevOpt);
+  for (const p of currentSettings.profiles) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.name;
+    selAutoBase.appendChild(opt);
+  }
+  const desired = currentSettings.autoProfileBaseProfile ?? '';
+  selAutoBase.value = currentSettings.profiles.some((p) => p.id === desired) ? desired : '';
 }
 
 function updateAudioSummary() {
@@ -381,6 +420,51 @@ function renderHotkeyButtons() {
     btnRecProfile.textContent = p || 'Sin asignar';
     btnRecProfile.classList.toggle('empty', !p);
     btnRecProfile.classList.remove('recording');
+  }
+  renderProfileHotkeysList();
+}
+
+function renderProfileHotkeysList() {
+  if (!currentSettings.profileHotkeys) currentSettings.profileHotkeys = {};
+  hkProfilesList.innerHTML = '';
+  for (const prof of currentSettings.profiles) {
+    const targetKey = `profile:${prof.id}`;
+    const combo = (currentSettings.profileHotkeys[prof.id] || '').trim();
+
+    const row = document.createElement('div');
+    row.className = 'hk-prof-row';
+
+    const name = document.createElement('span');
+    name.className = 'hk-prof-name';
+    name.textContent = prof.name;
+
+    const grp = document.createElement('div');
+    grp.className = 'hk-recorder-group';
+
+    const recBtn = document.createElement('button');
+    recBtn.type = 'button';
+    const isRec = recordingHotkeyTarget === targetKey;
+    recBtn.className = `hk-recorder-btn${!combo && !isRec ? ' empty' : ''}${isRec ? ' recording' : ''}`;
+    recBtn.textContent = isRec ? 'Pulsa una tecla...' : (combo || 'Sin asignar');
+    recBtn.addEventListener('click', () => startHotkeyRecording(targetKey));
+
+    const clrBtn = document.createElement('button');
+    clrBtn.type = 'button';
+    clrBtn.className = 'hk-icon-btn';
+    clrBtn.textContent = '×';
+    clrBtn.title = `Limpiar atajo para ${prof.name}`;
+    clrBtn.addEventListener('click', () => {
+      if (!currentSettings.profileHotkeys) currentSettings.profileHotkeys = {};
+      delete currentSettings.profileHotkeys[prof.id];
+      renderHotkeyButtons();
+      void saveAutomationNow(`Atajo de ${prof.name} limpiado`);
+    });
+
+    grp.appendChild(recBtn);
+    grp.appendChild(clrBtn);
+    row.appendChild(name);
+    row.appendChild(grp);
+    hkProfilesList.appendChild(row);
   }
 }
 
@@ -422,7 +506,10 @@ async function saveAutomationNow(toastMsg?: string): Promise<boolean> {
       hotkeysEnabled: currentSettings.hotkeysEnabled ?? true,
       hotkeyMute: currentSettings.hotkeyMute || '',
       hotkeyProfile: currentSettings.hotkeyProfile || '',
+      profileHotkeys: currentSettings.profileHotkeys ?? {},
       autoProfileEnabled: Boolean(currentSettings.autoProfileEnabled),
+      autoProfileRevert: currentSettings.autoProfileRevert ?? true,
+      autoProfileBaseProfile: currentSettings.autoProfileBaseProfile || null,
       autoProfileRules: currentSettings.autoProfileRules ?? [],
     });
     if (toastMsg) {
@@ -454,9 +541,40 @@ function renderAutoProfileRules() {
     const card = document.createElement('div');
     card.className = `sv-rule-card ${rule.enabled === false ? 'inactive' : ''}`;
 
+    const prio = document.createElement('div');
+    prio.className = 'sv-rule-prio';
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'sv-prio-btn';
+    upBtn.textContent = '▲';
+    upBtn.title = 'Subir prioridad';
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener('click', () => {
+      const rules = currentSettings.autoProfileRules;
+      if (idx <= 0) return;
+      [rules[idx - 1], rules[idx]] = [rules[idx], rules[idx - 1]];
+      renderAutoProfileRules();
+      void saveAutomationNow();
+    });
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'sv-prio-btn';
+    downBtn.textContent = '▼';
+    downBtn.title = 'Bajar prioridad';
+    downBtn.disabled = idx === currentSettings.autoProfileRules.length - 1;
+    downBtn.addEventListener('click', () => {
+      const rules = currentSettings.autoProfileRules;
+      if (idx >= rules.length - 1) return;
+      [rules[idx], rules[idx + 1]] = [rules[idx + 1], rules[idx]];
+      renderAutoProfileRules();
+      void saveAutomationNow();
+    });
+    prio.appendChild(upBtn);
+    prio.appendChild(downBtn);
+
     const info = document.createElement('div');
     info.className = 'sv-rule-info';
-    info.innerHTML = `<strong>${rule.displayName || prettyAppName(rule.processName)}</strong><span>${rule.processName}</span>`;
+    info.innerHTML = `<strong>${escapeHtml(rule.displayName || prettyAppName(rule.processName))}</strong><span>${escapeHtml(rule.processName)}</span>`;
 
     const sel = document.createElement('select');
     sel.className = 'studio-select sv-rule-select';
@@ -500,6 +618,7 @@ function renderAutoProfileRules() {
       void saveAutomationNow();
     });
 
+    card.appendChild(prio);
     card.appendChild(info);
     card.appendChild(sel);
     card.appendChild(sw);
@@ -644,7 +763,7 @@ function formatKeyEventToShortcut(e: KeyboardEvent): string | null {
   return [...mods, mainKey].join('+');
 }
 
-function startHotkeyRecording(target: 'mute' | 'profile') {
+function startHotkeyRecording(target: string) {
   if (recordingHotkeyTarget === target) {
     stopHotkeyRecording(false);
     return;
@@ -653,8 +772,9 @@ function startHotkeyRecording(target: 'mute' | 'profile') {
   void invoke('set_hotkeys_active', { active: false });
   btnRecMute.classList.toggle('recording', target === 'mute');
   btnRecProfile.classList.toggle('recording', target === 'profile');
-  const activeBtn = target === 'mute' ? btnRecMute : btnRecProfile;
-  activeBtn.textContent = 'Pulsa una tecla...';
+  if (target === 'mute') btnRecMute.textContent = 'Pulsa una tecla...';
+  else if (target === 'profile') btnRecProfile.textContent = 'Pulsa una tecla...';
+  else renderProfileHotkeysList();
   hkStatusMsg.textContent = 'Grabando atajo… pulsa la tecla o combinación deseada (Esc cancela).';
 }
 
@@ -681,7 +801,12 @@ window.addEventListener(
     }
     if (e.key === 'Backspace' || e.key === 'Delete') {
       if (recordingHotkeyTarget === 'mute') currentSettings.hotkeyMute = '';
-      else currentSettings.hotkeyProfile = '';
+      else if (recordingHotkeyTarget === 'profile') currentSettings.hotkeyProfile = '';
+      else if (recordingHotkeyTarget.startsWith('profile:')) {
+        const pid = recordingHotkeyTarget.slice('profile:'.length);
+        if (!currentSettings.profileHotkeys) currentSettings.profileHotkeys = {};
+        delete currentSettings.profileHotkeys[pid];
+      }
       stopHotkeyRecording(true);
       void saveAutomationNow('Atajo limpiado');
       return;
@@ -693,7 +818,12 @@ window.addEventListener(
     const target = recordingHotkeyTarget;
     recordingHotkeyTarget = null;
     if (target === 'mute') currentSettings.hotkeyMute = combo;
-    else currentSettings.hotkeyProfile = combo;
+    else if (target === 'profile') currentSettings.hotkeyProfile = combo;
+    else if (target.startsWith('profile:')) {
+      const pid = target.slice('profile:'.length);
+      if (!currentSettings.profileHotkeys) currentSettings.profileHotkeys = {};
+      currentSettings.profileHotkeys[pid] = combo;
+    }
     renderHotkeyButtons();
     void saveAutomationNow(`Atajo guardado: ${combo}`);
   },
@@ -824,7 +954,7 @@ function renderProfilesDropdown() {
     const selBtn = document.createElement('button');
     selBtn.type = 'button';
     selBtn.className = `profile-select-btn ${currentSettings.activePreset === p.id ? 'active' : ''}`;
-    selBtn.innerHTML = `<span>${p.name}</span>${currentSettings.activePreset === p.id ? '<span>✓</span>' : ''}`;
+    selBtn.innerHTML = `<span>${escapeHtml(p.name)}</span>${currentSettings.activePreset === p.id ? '<span>✓</span>' : ''}`;
     selBtn.title = p.subtitle;
     selBtn.addEventListener('click', async () => {
       const updated = await invoke<DspParams>('apply_preset', { presetId: p.id });
@@ -871,6 +1001,10 @@ function renderAllControls() {
   btnGateToggle.setAttribute('aria-checked', String(d.gateEnabled));
   btnLimiterToggle.setAttribute('aria-checked', String(d.limiterEnabled));
   btnRnnoiseToggle.setAttribute('aria-checked', String(Boolean(d.rnnoiseEnabled)));
+  const rnPct = Math.round((d.rnnoiseAmount ?? 0.85) * 100);
+  rngRnnoiseAmount.value = String(rnPct);
+  valRnnoiseAmount.textContent = `${rnPct} %`;
+  rnnoiseExtra.hidden = !d.rnnoiseEnabled;
   btnRadioToggle.setAttribute('aria-checked', String(d.radioMode));
 
   updateToneVisual(d.toneX, d.toneY);
@@ -950,7 +1084,7 @@ function renderOnboardingProfiles() {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = `onb-profile-card ${currentSettings.activePreset === p.id ? 'active' : ''}`;
-    card.innerHTML = `<strong>${p.name}</strong><span>${p.subtitle}</span>`;
+    card.innerHTML = `<strong>${escapeHtml(p.name)}</strong><span>${escapeHtml(p.subtitle)}</span>`;
     card.addEventListener('click', async () => {
       const updated = await invoke<DspParams>('apply_preset', { presetId: p.id });
       currentSettings.dsp = updated;
@@ -1280,9 +1414,13 @@ function wireEvents() {
       const res = await invoke<ProfilesUpdatePayload>('import_profile_json', { rawJson });
       currentSettings.profiles = res.profiles;
       currentSettings.activePreset = res.activePreset;
-      const updated = await invoke<DspParams>('apply_preset', { presetId: res.activePreset });
-      currentSettings.dsp = updated;
+      const imported = res.profiles.find((p) => p.id === res.activePreset);
+      if (imported) {
+        currentSettings.dsp = imported.dsp;
+      }
       renderAllControls();
+      renderHotkeyButtons();
+      renderAutoBaseSelect();
       closeProfilesPanel();
     } catch (err) {
       showUpdateToast('Error al importar perfil', String(err), false, 3600);
@@ -1328,6 +1466,16 @@ function wireEvents() {
   });
   swGuide.addEventListener('click', () => { currentSettings.guideMode = !currentSettings.guideMode; savePrefs(); });
   swCloseTray.addEventListener('click', () => { currentSettings.closeToTray = !currentSettings.closeToTray; savePrefs(); });
+  swStartup.addEventListener('click', async () => {
+    const next = swStartup.getAttribute('aria-checked') !== 'true';
+    try {
+      const actual = await invoke<boolean>('set_start_with_windows', { enabled: next });
+      swStartup.setAttribute('aria-checked', String(actual));
+      showUpdateToast(actual ? 'Inicio con Windows activado' : 'Inicio con Windows desactivado', 'Registro de usuario actualizado', false, 2000);
+    } catch (err) {
+      showUpdateToast('Aviso', String(err), false, 3200);
+    }
+  });
 
   swHotkeys.addEventListener('click', () => {
     currentSettings.hotkeysEnabled = !(currentSettings.hotkeysEnabled ?? true);
@@ -1361,6 +1509,15 @@ function wireEvents() {
         ? 'Cambio automático activado'
         : 'Cambio automático desactivado'
     );
+  });
+  swAutoRevert.addEventListener('click', () => {
+    currentSettings.autoProfileRevert = !(currentSettings.autoProfileRevert ?? true);
+    applyThemeAndPrefs();
+    void saveAutomationNow();
+  });
+  selAutoBase.addEventListener('change', () => {
+    currentSettings.autoProfileBaseProfile = selAutoBase.value || null;
+    void saveAutomationNow();
   });
 
   btnToggleAddApp.addEventListener('click', () => {
@@ -1408,7 +1565,15 @@ function wireEvents() {
   onbBtnMon.addEventListener('click', async () => {
     currentSettings.monitorEnabled = !currentSettings.monitorEnabled;
     renderAllControls();
-    await applyDeviceRouting();
+    try {
+      const status = await invoke<string>('set_monitor_enabled', {
+        monitorOutputDevice: selMonOut.value,
+        monitorEnabled: currentSettings.monitorEnabled,
+      });
+      engineLiveLabel.textContent = status;
+    } catch (err) {
+      engineLiveLabel.textContent = `Aviso: ${String(err)}`;
+    }
   });
 
   btnRefreshDev.addEventListener('click', async () => {
@@ -1419,6 +1584,9 @@ function wireEvents() {
   });
   btnSoundPanel.addEventListener('click', () => {
     void invoke('open_windows_sound_panel');
+  });
+  btnOpenConfigDir.addEventListener('click', () => {
+    void invoke('open_config_folder');
   });
   btnQuitApp.addEventListener('click', () => void invoke('quit_app'));
 
@@ -1462,7 +1630,15 @@ function wireEvents() {
   btnBusA.addEventListener('click', async () => {
     currentSettings.monitorEnabled = !currentSettings.monitorEnabled;
     renderAllControls();
-    await applyDeviceRouting();
+    try {
+      const status = await invoke<string>('set_monitor_enabled', {
+        monitorOutputDevice: selMonOut.value,
+        monitorEnabled: currentSettings.monitorEnabled,
+      });
+      engineLiveLabel.textContent = status;
+    } catch (err) {
+      engineLiveLabel.textContent = `Aviso: ${String(err)}`;
+    }
   });
   btnBusB.addEventListener('click', () => {
     currentSettings.dsp.busBEnabled = !currentSettings.dsp.busBEnabled;
@@ -1475,6 +1651,12 @@ function wireEvents() {
   btnGateToggle.addEventListener('click', () => { currentSettings.dsp.gateEnabled = !currentSettings.dsp.gateEnabled; renderAllControls(); pushDspLive(); });
   btnLimiterToggle.addEventListener('click', () => { currentSettings.dsp.limiterEnabled = !currentSettings.dsp.limiterEnabled; renderAllControls(); pushDspLive(); });
   btnRnnoiseToggle.addEventListener('click', () => { currentSettings.dsp.rnnoiseEnabled = !currentSettings.dsp.rnnoiseEnabled; renderAllControls(); pushDspLive(); });
+  rngRnnoiseAmount.addEventListener('input', () => {
+    const pct = Number(rngRnnoiseAmount.value);
+    currentSettings.dsp.rnnoiseAmount = Math.max(0, Math.min(1, pct / 100));
+    valRnnoiseAmount.textContent = `${pct} %`;
+    pushDspLive();
+  });
   btnRadioToggle.addEventListener('click', () => { currentSettings.dsp.radioMode = !currentSettings.dsp.radioMode; renderAllControls(); pushDspLive(); });
 
   // 2D Tone Pad
@@ -1523,6 +1705,10 @@ async function bootstrap() {
   renderAllControls();
   wireEvents();
   requestAnimationFrame(positionTabIndicator);
+
+  void invoke<boolean>('get_start_with_windows')
+    .then((on) => swStartup.setAttribute('aria-checked', String(on)))
+    .catch(() => {});
 
   // If recreated from tray, reveal smoothly ONLY after theme & controls are painted (zero white flash)
   if (new URLSearchParams(window.location.search).get('wake') === '1') {
@@ -1582,6 +1768,14 @@ async function bootstrap() {
     grStatusText.textContent = `Reducción ${m.gainReductionDb.toFixed(1)} dB`;
     if (m.statusMessage) {
       engineLiveLabel.textContent = m.statusMessage;
+    }
+    const srMismatch =
+      Boolean(currentSettings.dsp.rnnoiseEnabled) &&
+      m.sampleRate > 0 &&
+      Math.abs(m.sampleRate - 48000) >= 100;
+    rnnoiseSrWarn.hidden = !srMismatch;
+    if (srMismatch) {
+      rnnoiseSrWarn.textContent = `RNNoise requiere 48 kHz (mic en ${(m.sampleRate / 1000).toFixed(1)} kHz).`;
     }
 
     if (!onboardingOverlay.hidden) {

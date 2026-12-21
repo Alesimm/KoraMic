@@ -792,10 +792,6 @@ impl VoiceProcessor {
                 r = r * (1.0 - mix * 0.4) + wet_sig * mix;
             }
 
-            let pre_peak = l.abs().max(r.abs());
-            if pre_peak > 0.89 {
-                clipped = true;
-            }
             if params.limiter_enabled {
                 let ceiling = 0.944_f32;
                 if l.abs() > ceiling {
@@ -814,6 +810,9 @@ impl VoiceProcessor {
             samples[idx + 1] = r;
 
             let post_abs = l.abs().max(r.abs());
+            if (!params.limiter_enabled && post_abs > 0.89) || post_abs >= 0.958 {
+                clipped = true;
+            }
             out_peak = out_peak.max(post_abs);
             out_sq_sum += 0.5 * (l * l + r * r);
         }

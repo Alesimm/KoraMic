@@ -291,7 +291,7 @@
         </div>
         <div class="wordmark">
           <h1>Kora <span>Mic</span></h1>
-          <span class="ver-pill">v1.0</span>
+          <span class="ver-pill" id="splash-ver">v1.0.3</span>
         </div>
         <p class="tagline">Bienvenido · Tu voz, en su mejor versión</p>
         <div class="wave-row" aria-hidden="true">
@@ -314,6 +314,12 @@
         document.documentElement.setAttribute('data-theme', t);
       } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
         document.documentElement.setAttribute('data-theme', 'dark');
+      }
+
+      const v = params.get('v');
+      if (v) {
+        const vp = document.getElementById('splash-ver');
+        if (vp) vp.textContent = `v${v.replace(/^v/i, '')}`;
       }
 
       // Smooth fade-out right before the main window appears

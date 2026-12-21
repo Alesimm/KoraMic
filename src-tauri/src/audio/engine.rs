@@ -193,6 +193,9 @@ struct ActiveStreams {
     _input: Stream,
     _main_out: Option<Stream>,
     _monitor_out: Option<Stream>,
+    in_sr: u32,
+    rb_cap: usize,
+    mon_prod_slot: Arc<Mutex<Option<ringbuf::HeapProd<f32>>>>,
 }
 
 pub struct AudioEngine {
@@ -227,6 +230,48 @@ impl AudioEngine {
         *self.streams.lock() = None;
         self.meters.active.store(false, Ordering::Relaxed);
         *self.status_message.lock() = "Motor detenido".to_string();
+    }
+
+    pub fn set_monitor_enabled(
+        &self,
+        monitor_output_name: Option<&str>,
+        monitor_enabled: bool,
+    ) -> Result<String, String> {
+        let mut guard = self.streams.lock();
+        let Some(active) = guard.as_mut() else {
+            return Ok("Motor detenido".to_string());
+        };
+
+        // First detach producer from input callback and drop old monitor stream
+        *active.mon_prod_slot.lock() = None;
+        active._monitor_out = None;
+
+        let status = if monitor_enabled {
+            if let Some(dev) = find_output_device(monitor_output_name) {
+                let rb = HeapRb::<f32>::new(active.rb_cap.max(4096));
+                let (prod, cons) = rb.split();
+                match build_output_stream(&dev, cons, active.in_sr, Arc::clone(&self.params), false)
+                    .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
+                {
+                    Ok(stream) => {
+                        active._monitor_out = Some(stream);
+                        *active.mon_prod_slot.lock() = Some(prod);
+                        "En vivo · Escuchándote".to_string()
+                    }
+                    Err(e) => {
+                        eprintln!("KoraMic monitor output warning: {e}");
+                        "En vivo".to_string()
+                    }
+                }
+            } else {
+                "En vivo".to_string()
+            }
+        } else {
+            "En vivo".to_string()
+        };
+
+        *self.status_message.lock() = status.clone();
+        Ok(status)
     }
 
     pub fn start_routing(
@@ -277,7 +322,7 @@ impl AudioEngine {
             (None, None)
         };
 
-        let (mut mon_prod, mon_out_stream) = if let Some(dev) = mon_dev {
+        let (mon_prod_init, mon_out_stream) = if let Some(dev) = mon_dev {
             let rb = HeapRb::<f32>::new(rb_cap.max(4096));
             let (prod, cons) = rb.split();
             match build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), false)
@@ -292,6 +337,8 @@ impl AudioEngine {
         } else {
             (None, None)
         };
+        let mon_prod_slot = Arc::new(Mutex::new(mon_prod_init));
+        let mon_prod_cb = Arc::clone(&mon_prod_slot);
 
         let params = Arc::clone(&self.params);
         let meters = Arc::clone(&self.meters);
@@ -320,7 +367,7 @@ impl AudioEngine {
                         &meters,
                         start_instant,
                         main_prod.as_mut(),
-                        mon_prod.as_mut(),
+                        &mon_prod_cb,
                     );
                 },
                 err_fn,
@@ -329,6 +376,7 @@ impl AudioEngine {
             SampleFormat::I16 => in_dev.build_input_stream(
                 &in_config,
                 move |data: &[i16], _| {
+                    let mon_prod_cb = Arc::clone(&mon_prod_cb);
                     handle_input_samples(
                         data.iter().map(|&s| s as f32 / 32768.0),
                         in_ch,
@@ -338,7 +386,7 @@ impl AudioEngine {
                         &meters,
                         start_instant,
                         main_prod.as_mut(),
-                        mon_prod.as_mut(),
+                        &mon_prod_cb,
                     );
                 },
                 err_fn,
@@ -347,6 +395,7 @@ impl AudioEngine {
             SampleFormat::U16 => in_dev.build_input_stream(
                 &in_config,
                 move |data: &[u16], _| {
+                    let mon_prod_cb = Arc::clone(&mon_prod_cb);
                     handle_input_samples(
                         data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0),
                         in_ch,
@@ -356,7 +405,7 @@ impl AudioEngine {
                         &meters,
                         start_instant,
                         main_prod.as_mut(),
-                        mon_prod.as_mut(),
+                        &mon_prod_cb,
                     );
                 },
                 err_fn,
@@ -382,6 +431,9 @@ impl AudioEngine {
             _input: input_stream,
             _main_out: main_out_stream,
             _monitor_out: mon_out_stream,
+            in_sr,
+            rb_cap,
+            mon_prod_slot,
         });
 
         Ok(status)
@@ -398,7 +450,7 @@ fn handle_input_samples<I: Iterator<Item = f32>>(
     meters: &AtomicMeters,
     start_instant: Instant,
     mut main_prod: Option<&mut ringbuf::HeapProd<f32>>,
-    mut mon_prod: Option<&mut ringbuf::HeapProd<f32>>,
+    mon_prod_slot: &Mutex<Option<ringbuf::HeapProd<f32>>>,
 ) {
     scratch.clear();
     let ch = in_channels.max(1);
@@ -448,8 +500,10 @@ fn handle_input_samples<I: Iterator<Item = f32>>(
     if let Some(prod) = main_prod.as_deref_mut() {
         let _ = prod.push_slice(scratch);
     }
-    if let Some(prod) = mon_prod.as_deref_mut() {
-        let _ = prod.push_slice(scratch);
+    if let Some(mut guard) = mon_prod_slot.try_lock() {
+        if let Some(prod) = guard.as_mut() {
+            let _ = prod.push_slice(scratch);
+        }
     }
 }
 

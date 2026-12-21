@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-const REPO_RELEASES_API: &str = "https://api.github.com/repos/Alesimm/KoraMic/releases?per_page=1";
+const REPO_RELEASES_API: &str = "https://api.github.com/repos/Alesimm/KoraMic/releases?per_page=10";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,7 +55,9 @@ pub fn check_github_release(current_version: &str) -> Result<UpdateCheckResult, 
          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
          $headers = @{{ 'User-Agent' = 'KoraMic-Updater/{current_version}'; 'Accept' = 'application/vnd.github+json' }}; \
          $rels = Invoke-RestMethod -Uri '{REPO_RELEASES_API}' -Headers $headers -TimeoutSec 12; \
-         $rel = if ($rels -is [array]) {{ $rels[0] }} else {{ $rels }}; \
+         $list = if ($rels -is [array]) {{ $rels }} else {{ @($rels) }}; \
+         $rel = $list | Where-Object {{ -not $_.draft -and -not $_.prerelease }} | Select-Object -First 1; \
+         if (-not $rel) {{ $rel = $list | Where-Object {{ -not $_.draft }} | Select-Object -First 1 }}; \
          if (-not $rel) {{ throw 'No hay versiones publicadas' }}; \
          $zipAsset = $rel.assets | Where-Object {{ $_.name -like '*.zip' }} | Select-Object -First 1; \
          $obj = [PSCustomObject]@{{ \

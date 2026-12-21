@@ -364,6 +364,13 @@
                     <button id="btn-rnnoise-toggle" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
                   </div>
                 </div>
+                <div class="rnnoise-extra" id="rnnoise-extra">
+                  <input id="rng-rnnoise-amount" type="range" min="0" max="100" step="5" value="85" class="rnnoise-slider" aria-label="Intensidad de supresión IA" />
+                  <span id="val-rnnoise-amount" class="switch-meta">85 %</span>
+                </div>
+                <div id="rnnoise-sr-warn" class="rnnoise-sr-warn" hidden>
+                  RNNoise requiere 48 kHz (tu mic está a otro muestreo).
+                </div>
 
                 <div
                   class="switch-row"
@@ -424,7 +431,7 @@
               <div
                 class="knob-unit"
                 data-guide-title="Cuerpo grave"
-                data-guide-desc="Refuerza las frecuencias profundas (95 Hz) para conseguir una voz más firme tipo locutor."
+                data-guide-desc="Refuerza las frecuencias profundas (115 Hz) para conseguir una voz más firme tipo locutor."
               >
                 <span class="knob-label">Cuerpo grave</span>
                 <div class="rotary" data-knob="bassBody" data-min="0" data-max="1" data-default="0.14">
@@ -667,7 +674,7 @@
             <div class="sv-sidebar-foot">
               <div class="sv-meta-row">
                 <span>Kora Mic</span>
-                <span id="sv-sidebar-version" class="version-tag">v1.0.2</span>
+                <span id="sv-sidebar-version" class="version-tag">v1.0.3</span>
               </div>
               <button id="btn-quit-app" type="button" class="sv-quit-btn">Salir por completo</button>
             </div>
@@ -726,6 +733,16 @@
                   </div>
                   <button id="sw-close-tray" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
                 </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Iniciar con Windows</span>
+                    <span class="sv-row-sub">Abre Kora Mic automáticamente al encender tu PC.</span>
+                  </div>
+                  <button id="sw-startup" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                </div>
               </div>
 
               <div class="sv-card">
@@ -781,6 +798,16 @@
                   </div>
                   <button id="btn-sound-panel" type="button" class="sv-btn primary">Abrir panel</button>
                 </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Carpeta de configuración</span>
+                    <span class="sv-row-sub">Abre la carpeta donde se guarda settings.json y tus perfiles.</span>
+                  </div>
+                  <button id="btn-open-config-dir" type="button" class="sv-btn">Abrir carpeta</button>
+                </div>
               </div>
             </div>
 
@@ -833,6 +860,14 @@
                   <button id="btn-reset-hotkeys" type="button" class="sv-btn">Restaurar base</button>
                 </div>
               </div>
+
+              <div class="sv-card" id="hk-profiles-card">
+                <div class="sv-pane-head" style="margin-bottom: 6px;">
+                  <span class="sv-row-title">Atajos directos por perfil</span>
+                  <span class="sv-row-sub">Activa un perfil concreto con una sola pulsación.</span>
+                </div>
+                <div id="hk-profiles-list" class="hk-prof-list"></div>
+              </div>
             </div>
 
             <!-- TAB: CAMBIO AUTOMÁTICO -->
@@ -852,6 +887,24 @@
                     <span class="sv-row-sub">Desactivado por defecto. Solo observa procesos mientras este interruptor esté encendido.</span>
                   </div>
                   <button id="sw-auto-profile" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                </div>
+
+                <div class="sv-divider"></div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Volver al perfil base al cerrar la app</span>
+                    <span class="sv-row-sub">Restaura automáticamente tu perfil anterior o el que elijas aquí.</span>
+                  </div>
+                  <button id="sw-auto-revert" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                </div>
+
+                <div class="sv-row">
+                  <div>
+                    <span class="sv-row-title">Perfil base de retorno</span>
+                    <span class="sv-row-sub">El orden de las reglas abajo define la prioridad (primera coincidencia gana).</span>
+                  </div>
+                  <select id="sel-auto-base" class="studio-select sv-rule-select" aria-label="Perfil base de retorno"></select>
                 </div>
               </div>
 
@@ -897,7 +950,7 @@
                   <div>
                     <div class="sv-inline-title">
                       <span class="sv-row-title">Versión instalada</span>
-                      <span id="app-version-label" class="version-tag">v1.0.2</span>
+                      <span id="app-version-label" class="version-tag">v1.0.3</span>
                     </div>
                     <span id="update-status-inline" class="sv-row-sub">Comprobación automática cada 30 minutos</span>
                   </div>
