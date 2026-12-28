@@ -116,6 +116,40 @@ interface MeterSnapshot {
   sampleRate: number;
   active: boolean;
   statusMessage: string;
+  voiceTestState?: 'idle' | 'recording' | 'playing';
+  voiceTestProgress?: number;
+  bypassEffects?: boolean;
+}
+
+interface CalibrationResult {
+  gainDb: number;
+  gateThresholdDb: number;
+  noiseFloorDb: number;
+  speechDb: number;
+}
+
+interface CalibrateVoiceResponse {
+  result: CalibrationResult;
+  dsp: DspParams;
+}
+
+interface AppAudioSession {
+  id: string;
+  processName: string;
+  displayName: string;
+  category: string;
+  volume: number;
+  muted: boolean;
+  peak: number;
+  active: boolean;
+}
+
+interface MixerSnapshot {
+  deviceName: string;
+  masterVolume: number;
+  masterMuted: boolean;
+  masterPeak: number;
+  sessions: AppAudioSession[];
 }
 
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -260,8 +294,23 @@ const btnRnnoiseToggle = el<HTMLButtonElement>('btn-rnnoise-toggle');
 const rnnoiseExtra = el<HTMLDivElement>('rnnoise-extra');
 const rngRnnoiseAmount = el<HTMLInputElement>('rng-rnnoise-amount');
 const valRnnoiseAmount = el<HTMLSpanElement>('val-rnnoise-amount');
-const rnnoiseSrWarn = el<HTMLDivElement>('rnnoise-sr-warn');
 const btnRadioToggle = el<HTMLButtonElement>('btn-radio-toggle');
+
+const btnAutoCalibrate = el<HTMLButtonElement>('btn-auto-calibrate');
+const btnVoiceTest = el<HTMLButtonElement>('btn-voice-test');
+const lblVoiceTest = el<HTMLSpanElement>('lbl-voice-test');
+const btnAbBypass = el<HTMLButtonElement>('btn-ab-bypass');
+
+// System Audio Mixer tab elements
+const selMixerDevice = el<HTMLSelectElement>('sel-mixer-device');
+const btnMixerReset = el<HTMLButtonElement>('btn-mixer-reset');
+const btnMixerRouting = el<HTMLButtonElement>('btn-mixer-routing');
+const btnMixerMasterMute = el<HTMLButtonElement>('btn-mixer-master-mute');
+const mixerMasterDevLabel = el<HTMLSpanElement>('mixer-master-dev-label');
+const meterMixerMaster = el<HTMLDivElement>('meter-mixer-master');
+const rngMixerMaster = el<HTMLInputElement>('rng-mixer-master');
+const valMixerMaster = el<HTMLSpanElement>('val-mixer-master');
+const mixerSessionsList = el<HTMLDivElement>('mixer-sessions-list');
 
 const tonePad = el<HTMLDivElement>('tone-pad');
 const toneKnob = el<HTMLDivElement>('tone-knob');
@@ -289,6 +338,11 @@ const vuSegEls: HTMLDivElement[] = [];
 let currentSettings: AppSettings;
 let pendingUpdate: UpdateCheckResult | null = null;
 let toastHideTimer: number | null = null;
+let effectsBypassed = false;
+let activeTab = 'eq';
+let mixerPollTimer: number | null = null;
+let activeMixerDragId: string | null = null;
+let mixerBusy = false;
 
 const ZONE_LABELS: Record<MeterSnapshot['zone'], string> = {
   silent: 'Silencio',
@@ -988,6 +1042,202 @@ function renderProfilesDropdown() {
   }
 }
 
+function syncSliderVars(slider: HTMLInputElement) {
+  slider.style.setProperty('--attr-min', slider.min || '0');
+  slider.style.setProperty('--attr-max', slider.max || '100');
+  slider.style.setProperty('--control-value', slider.value);
+}
+
+function setMixerPolling(enabled: boolean) {
+  if (mixerPollTimer) {
+    window.clearInterval(mixerPollTimer);
+    mixerPollTimer = null;
+  }
+  if (enabled) {
+    void refreshSystemMixer();
+    mixerPollTimer = window.setInterval(() => {
+      if (
+        activeTab === 'mixer' &&
+        settingsView.hidden &&
+        document.visibilityState === 'visible'
+      ) {
+        void refreshSystemMixer();
+      }
+    }, 110);
+  }
+}
+
+function renderMixerSnapshot(snap: MixerSnapshot) {
+  mixerMasterDevLabel.textContent = snap.deviceName || 'Predeterminado';
+  const masterPct = Math.round(snap.masterVolume * 100);
+  btnMixerMasterMute.setAttribute('aria-pressed', String(snap.masterMuted));
+  btnMixerMasterMute.textContent = snap.masterMuted ? '🔇' : '🔊';
+  meterMixerMaster.style.width = `${Math.round(snap.masterPeak * 100)}%`;
+
+  if (activeMixerDragId !== '__master__') {
+    rngMixerMaster.value = String(masterPct);
+    rngMixerMaster.setAttribute('aria-valuetext', `${masterPct} %`);
+    syncSliderVars(rngMixerMaster);
+    valMixerMaster.textContent = `${masterPct} %`;
+  }
+
+  if (snap.sessions.length === 0) {
+    if (!mixerSessionsList.querySelector('.mixer-empty')) {
+      mixerSessionsList.innerHTML =
+        '<div class="mixer-empty">No hay aplicaciones reproduciendo sonido en este dispositivo ahora.<br>Abre música, tu navegador o un juego para controlar su volumen aquí.</div>';
+    }
+    return;
+  }
+
+  const emptyEl = mixerSessionsList.querySelector('.mixer-empty');
+  if (emptyEl) emptyEl.remove();
+
+  // Remove stale rows
+  const incomingIds = new Set(snap.sessions.map((s) => s.id));
+  mixerSessionsList.querySelectorAll<HTMLElement>('.mixer-app-card').forEach((card) => {
+    const cid = card.dataset.sessionId;
+    if (cid && !incomingIds.has(cid)) {
+      card.remove();
+    }
+  });
+
+  // Upsert rows in exact order without destroying active slider drag elements
+  snap.sessions.forEach((sess, index) => {
+    let card = Array.from(mixerSessionsList.querySelectorAll<HTMLElement>('.mixer-app-card')).find(
+      (el) => el.dataset.sessionId === sess.id
+    );
+    const pct = Math.round(sess.volume * 100);
+
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'mixer-app-card';
+      card.dataset.sessionId = sess.id;
+
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.className = 'mixer-mute-btn';
+      muteBtn.title = `Silenciar ${sess.displayName}`;
+      muteBtn.addEventListener('click', () => {
+        const nextMuted = muteBtn.getAttribute('aria-pressed') !== 'true';
+        muteBtn.setAttribute('aria-pressed', String(nextMuted));
+        muteBtn.textContent = nextMuted ? '🔇' : '🔊';
+        card!.classList.toggle('muted', nextMuted);
+        void invoke('set_app_session_mute', {
+          deviceName: selMixerDevice.value || null,
+          sessionId: sess.id,
+          muted: nextMuted,
+        });
+      });
+
+      const body = document.createElement('div');
+      body.className = 'mixer-chan-body';
+
+      const top = document.createElement('div');
+      top.className = 'mixer-chan-top';
+      top.innerHTML = `<strong>${escapeHtml(sess.displayName)}</strong><span class="mixer-cat-pill">${escapeHtml(sess.category)}</span><span class="mixer-exe-lbl">${escapeHtml(sess.processName)}</span>`;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'mixer-slider-wrap';
+
+      const peakTrack = document.createElement('div');
+      peakTrack.className = 'mixer-peak-track';
+      peakTrack.setAttribute('aria-hidden', 'true');
+      const peakFill = document.createElement('div');
+      peakFill.className = 'mixer-peak-fill';
+      peakTrack.appendChild(peakFill);
+
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.min = '0';
+      slider.max = '100';
+      slider.step = '1';
+      slider.className = 'brand-slider';
+      slider.setAttribute('aria-label', `Volumen de ${sess.displayName}`);
+      slider.addEventListener('pointerdown', () => {
+        activeMixerDragId = sess.id;
+      });
+      const endDrag = () => {
+        if (activeMixerDragId === sess.id) activeMixerDragId = null;
+      };
+      slider.addEventListener('pointerup', endDrag);
+      slider.addEventListener('pointercancel', endDrag);
+      slider.addEventListener('blur', endDrag);
+      slider.addEventListener('input', () => {
+        const val = Number(slider.value);
+        syncSliderVars(slider);
+        slider.setAttribute('aria-valuetext', `${val} %`);
+        pctEl.textContent = `${val} %`;
+        void invoke('set_app_session_volume', {
+          deviceName: selMixerDevice.value || null,
+          sessionId: sess.id,
+          volume: val / 100,
+        });
+      });
+      slider.addEventListener('dblclick', () => {
+        slider.value = '100';
+        syncSliderVars(slider);
+        slider.setAttribute('aria-valuetext', '100 %');
+        pctEl.textContent = '100 %';
+        void invoke('set_app_session_volume', {
+          deviceName: selMixerDevice.value || null,
+          sessionId: sess.id,
+          volume: 1.0,
+        });
+      });
+
+      wrap.appendChild(peakTrack);
+      wrap.appendChild(slider);
+      body.appendChild(top);
+      body.appendChild(wrap);
+
+      const pctEl = document.createElement('span');
+      pctEl.className = 'mixer-pct';
+
+      card.appendChild(muteBtn);
+      card.appendChild(body);
+      card.appendChild(pctEl);
+      mixerSessionsList.appendChild(card);
+    }
+
+    const currentAtIdx = mixerSessionsList.children[index];
+    if (currentAtIdx !== card && activeMixerDragId !== sess.id) {
+      mixerSessionsList.insertBefore(card, currentAtIdx || null);
+    }
+
+    card.classList.toggle('muted', sess.muted);
+    const muteBtn = card.querySelector<HTMLButtonElement>('.mixer-mute-btn')!;
+    muteBtn.setAttribute('aria-pressed', String(sess.muted));
+    muteBtn.textContent = sess.muted ? '🔇' : '🔊';
+
+    const peakFill = card.querySelector<HTMLDivElement>('.mixer-peak-fill')!;
+    peakFill.style.width = `${Math.round(sess.peak * 100)}%`;
+
+    if (activeMixerDragId !== sess.id) {
+      const slider = card.querySelector<HTMLInputElement>('input[type="range"]')!;
+      slider.value = String(pct);
+      slider.setAttribute('aria-valuetext', `${pct} %`);
+      syncSliderVars(slider);
+      const pctEl = card.querySelector<HTMLSpanElement>('.mixer-pct')!;
+      pctEl.textContent = `${pct} %`;
+    }
+  });
+}
+
+async function refreshSystemMixer() {
+  if (mixerBusy) return;
+  mixerBusy = true;
+  try {
+    const snap = await invoke<MixerSnapshot>('get_system_mixer', {
+      deviceName: selMixerDevice.value || null,
+    });
+    renderMixerSnapshot(snap);
+  } catch (err) {
+    mixerSessionsList.innerHTML = `<div class="mixer-empty">${escapeHtml(String(err))}</div>`;
+  } finally {
+    mixerBusy = false;
+  }
+}
+
 function renderAllControls() {
   const d = currentSettings.dsp;
   btnBusA.setAttribute('aria-pressed', String(currentSettings.monitorEnabled));
@@ -997,12 +1247,15 @@ function renderAllControls() {
   btnLowcut.setAttribute('aria-pressed', String(d.lowCut));
   btnMute.setAttribute('aria-pressed', String(d.muted));
   btnMute.textContent = d.muted ? 'Silenciado' : 'Silenciar';
+  btnAbBypass.setAttribute('aria-pressed', String(effectsBypassed));
 
   btnGateToggle.setAttribute('aria-checked', String(d.gateEnabled));
   btnLimiterToggle.setAttribute('aria-checked', String(d.limiterEnabled));
   btnRnnoiseToggle.setAttribute('aria-checked', String(Boolean(d.rnnoiseEnabled)));
   const rnPct = Math.round((d.rnnoiseAmount ?? 0.85) * 100);
   rngRnnoiseAmount.value = String(rnPct);
+  rngRnnoiseAmount.setAttribute('aria-valuetext', `${rnPct} %`);
+  syncSliderVars(rngRnnoiseAmount);
   valRnnoiseAmount.textContent = `${rnPct} %`;
   rnnoiseExtra.hidden = !d.rnnoiseEnabled;
   btnRadioToggle.setAttribute('aria-checked', String(d.radioMode));
@@ -1067,6 +1320,25 @@ function populateDeviceSelects(devices: DeviceList) {
 
   fillOut(selMainOut, true, currentSettings.mainOutputDevice);
   fillOut(selMonOut, false, currentSettings.monitorOutputDevice);
+
+  // Mirror physical outputs to System Mixer device selector
+  const prevMixerDev = selMixerDevice.value;
+  selMixerDevice.innerHTML = '';
+  const defMix = document.createElement('option');
+  defMix.value = 'default';
+  defMix.textContent = 'Salida principal de Windows';
+  selMixerDevice.appendChild(defMix);
+  for (const d of devices.outputs) {
+    if (!d.isVirtual) {
+      const opt = document.createElement('option');
+      opt.value = d.name;
+      opt.textContent = d.name;
+      selMixerDevice.appendChild(opt);
+    }
+  }
+  selMixerDevice.value = Array.from(selMixerDevice.options).some((o) => o.value === prevMixerDev)
+    ? prevMixerDev
+    : 'default';
 
   // Keep onboarding wizard selects mirrored
   onbInput.innerHTML = selInput.innerHTML;
@@ -1201,6 +1473,12 @@ function wireRotaryKnobs() {
     let startVal = 0;
     let dragging = false;
 
+    wrap.tabIndex = 0;
+    wrap.setAttribute('role', 'slider');
+    wrap.setAttribute('aria-valuemin', String(min));
+    wrap.setAttribute('aria-valuemax', String(max));
+    wrap.setAttribute('aria-valuenow', String(Number(getters[key]().toFixed(2))));
+
     wrap.addEventListener('pointerdown', (ev) => {
       dragging = true;
       startY = ev.clientY;
@@ -1212,6 +1490,7 @@ function wireRotaryKnobs() {
       const dy = startY - ev.clientY;
       const next = Math.max(min, Math.min(max, startVal + (dy / 135) * (max - min)));
       setters[key](next);
+      wrap.setAttribute('aria-valuenow', String(Number(next.toFixed(2))));
       renderAllControls();
       pushDspLive();
     });
@@ -1221,7 +1500,9 @@ function wireRotaryKnobs() {
       (ev) => {
         ev.preventDefault();
         const step = (max - min) * 0.03 * (ev.deltaY < 0 ? 1 : -1);
-        setters[key](Math.max(min, Math.min(max, getters[key]() + step)));
+        const next = Math.max(min, Math.min(max, getters[key]() + step));
+        setters[key](next);
+        wrap.setAttribute('aria-valuenow', String(Number(next.toFixed(2))));
         renderAllControls();
         pushDspLive();
       },
@@ -1229,8 +1510,33 @@ function wireRotaryKnobs() {
     );
     wrap.addEventListener('dblclick', () => {
       setters[key](defVal);
+      wrap.setAttribute('aria-valuenow', String(defVal));
       renderAllControls();
       pushDspLive();
+    });
+    wrap.addEventListener('keydown', (ev) => {
+      const step = (max - min) * 0.03;
+      if (ev.key === 'ArrowUp' || ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        const next = Math.max(min, Math.min(max, getters[key]() + step));
+        setters[key](next);
+        wrap.setAttribute('aria-valuenow', String(Number(next.toFixed(2))));
+        renderAllControls();
+        pushDspLive();
+      } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        const next = Math.max(min, Math.min(max, getters[key]() - step));
+        setters[key](next);
+        wrap.setAttribute('aria-valuenow', String(Number(next.toFixed(2))));
+        renderAllControls();
+        pushDspLive();
+      } else if (ev.key === 'Home' || ev.key === '0') {
+        ev.preventDefault();
+        setters[key](defVal);
+        wrap.setAttribute('aria-valuenow', String(defVal));
+        renderAllControls();
+        pushDspLive();
+      }
     });
   });
 }
@@ -1242,10 +1548,18 @@ function wireVerticalFader(trackId: string, getVal: () => number, setVal: (v: nu
   const defVal = parseFloat(track.dataset.default!);
   let dragging = false;
 
+  track.tabIndex = 0;
+  track.setAttribute('role', 'slider');
+  track.setAttribute('aria-valuemin', String(min));
+  track.setAttribute('aria-valuemax', String(max));
+  track.setAttribute('aria-valuenow', String(Number(getVal().toFixed(1))));
+
   const updateY = (clientY: number) => {
     const rect = track.getBoundingClientRect();
     const norm = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
-    setVal(min + norm * (max - min));
+    const next = min + norm * (max - min);
+    setVal(next);
+    track.setAttribute('aria-valuenow', String(Number(next.toFixed(1))));
     renderAllControls();
     pushDspLive();
   };
@@ -1263,7 +1577,9 @@ function wireVerticalFader(trackId: string, getVal: () => number, setVal: (v: nu
     'wheel',
     (ev) => {
       ev.preventDefault();
-      setVal(Math.max(min, Math.min(max, getVal() + (ev.deltaY < 0 ? 0.5 : -0.5))));
+      const next = Math.max(min, Math.min(max, getVal() + (ev.deltaY < 0 ? 0.5 : -0.5)));
+      setVal(next);
+      track.setAttribute('aria-valuenow', String(Number(next.toFixed(1))));
       renderAllControls();
       pushDspLive();
     },
@@ -1271,8 +1587,32 @@ function wireVerticalFader(trackId: string, getVal: () => number, setVal: (v: nu
   );
   track.addEventListener('dblclick', () => {
     setVal(defVal);
+    track.setAttribute('aria-valuenow', String(defVal));
     renderAllControls();
     pushDspLive();
+  });
+  track.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowUp' || ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      const next = Math.max(min, Math.min(max, getVal() + 0.5));
+      setVal(next);
+      track.setAttribute('aria-valuenow', String(Number(next.toFixed(1))));
+      renderAllControls();
+      pushDspLive();
+    } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      const next = Math.max(min, Math.min(max, getVal() - 0.5));
+      setVal(next);
+      track.setAttribute('aria-valuenow', String(Number(next.toFixed(1))));
+      renderAllControls();
+      pushDspLive();
+    } else if (ev.key === 'Home' || ev.key === '0') {
+      ev.preventDefault();
+      setVal(defVal);
+      track.setAttribute('aria-valuenow', String(defVal));
+      renderAllControls();
+      pushDspLive();
+    }
   });
 }
 
@@ -1610,20 +1950,127 @@ function wireEvents() {
     }
   });
 
-  // Tabs
-  document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      const target = tab.dataset.tab!;
-      document.querySelectorAll('.tab-btn').forEach((t) => {
-        const active = t === tab;
-        t.classList.toggle('active', active);
-        t.setAttribute('aria-selected', String(active));
-      });
-      document.querySelectorAll('.tab-pane').forEach((pane) => {
-        pane.classList.toggle('active', pane.id === `panel-${target}`);
-      });
-      positionTabIndicator();
+  // Tabs (accessible tablist with ArrowLeft/ArrowRight/Home/End)
+  const tabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab-btn'));
+  const activateTab = (tab: HTMLButtonElement, focusTab = false) => {
+    const target = tab.dataset.tab!;
+    activeTab = target;
+    tabBtns.forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+      t.tabIndex = active ? 0 : -1;
     });
+    document.querySelectorAll<HTMLElement>('.tab-pane').forEach((pane) => {
+      const show = pane.id === `panel-${target}`;
+      pane.classList.toggle('active', show);
+      pane.hidden = !show;
+    });
+    if (focusTab) tab.focus();
+    positionTabIndicator();
+    setMixerPolling(target === 'mixer');
+  };
+  tabBtns.forEach((tab, idx) => {
+    tab.addEventListener('click', () => activateTab(tab));
+    tab.addEventListener('keydown', (ev) => {
+      let nextIdx = -1;
+      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabBtns.length;
+      else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+      else if (ev.key === 'Home') nextIdx = 0;
+      else if (ev.key === 'End') nextIdx = tabBtns.length - 1;
+      if (nextIdx >= 0) {
+        ev.preventDefault();
+        activateTab(tabBtns[nextIdx], true);
+      }
+    });
+  });
+
+  // System Mixer controls
+  selMixerDevice.addEventListener('change', () => void refreshSystemMixer());
+  btnMixerReset.addEventListener('click', async () => {
+    try {
+      const snap = await invoke<MixerSnapshot>('reset_mixer_volumes', {
+        deviceName: selMixerDevice.value || null,
+      });
+      renderMixerSnapshot(snap);
+      showUpdateToast('Volúmenes restablecidos', 'Todas las apps al 100 %', false, 2000);
+    } catch (err) {
+      showUpdateToast('Aviso', String(err), false, 3000);
+    }
+  });
+  btnMixerRouting.addEventListener('click', () => {
+    void invoke('open_windows_app_routing');
+  });
+  btnMixerMasterMute.addEventListener('click', () => {
+    const nextMuted = btnMixerMasterMute.getAttribute('aria-pressed') !== 'true';
+    btnMixerMasterMute.setAttribute('aria-pressed', String(nextMuted));
+    btnMixerMasterMute.textContent = nextMuted ? '🔇' : '🔊';
+    void invoke('set_master_output_volume', {
+      deviceName: selMixerDevice.value || null,
+      volume: null,
+      muted: nextMuted,
+    });
+  });
+  rngMixerMaster.addEventListener('pointerdown', () => { activeMixerDragId = '__master__'; });
+  const endMasterDrag = () => {
+    if (activeMixerDragId === '__master__') activeMixerDragId = null;
+  };
+  rngMixerMaster.addEventListener('pointerup', endMasterDrag);
+  rngMixerMaster.addEventListener('pointercancel', endMasterDrag);
+  rngMixerMaster.addEventListener('blur', endMasterDrag);
+  rngMixerMaster.addEventListener('input', () => {
+    const val = Number(rngMixerMaster.value);
+    syncSliderVars(rngMixerMaster);
+    rngMixerMaster.setAttribute('aria-valuetext', `${val} %`);
+    valMixerMaster.textContent = `${val} %`;
+    void invoke('set_master_output_volume', {
+      deviceName: selMixerDevice.value || null,
+      volume: val / 100,
+      muted: null,
+    });
+  });
+
+  // Vocal precision tools: Auto-ajustar, Probar 5 s, Original A/B
+  btnAutoCalibrate.addEventListener('click', async () => {
+    if (btnAutoCalibrate.disabled) return;
+    btnAutoCalibrate.disabled = true;
+    btnAutoCalibrate.classList.add('busy');
+    btnAutoCalibrate.textContent = 'Midiendo 4 s…';
+    showUpdateToast('Auto-ajuste en curso', 'Habla a tu volumen normal durante 4 segundos', false, 3800);
+    try {
+      const resp = await invoke<CalibrateVoiceResponse>('calibrate_voice');
+      currentSettings.dsp = resp.dsp;
+      currentSettings.activePreset = 'custom';
+      renderAllControls();
+      showUpdateToast(
+        'Voz calibrada',
+        `Ganancia ${fmtSigned(resp.result.gainDb)} dB · Umbral ${resp.result.gateThresholdDb.toFixed(0)} dB`,
+        false,
+        3600
+      );
+    } catch (err) {
+      showUpdateToast('Calibración cancelada', String(err), false, 3600);
+    } finally {
+      btnAutoCalibrate.disabled = false;
+      btnAutoCalibrate.classList.remove('busy');
+      btnAutoCalibrate.textContent = 'Auto-ajustar';
+    }
+  });
+
+  btnVoiceTest.addEventListener('click', () => {
+    void invoke('start_voice_test');
+  });
+
+  btnAbBypass.addEventListener('click', () => {
+    effectsBypassed = !effectsBypassed;
+    btnAbBypass.setAttribute('aria-pressed', String(effectsBypassed));
+    void invoke('set_effects_bypass', { bypass: effectsBypassed });
+    showUpdateToast(
+      effectsBypassed ? 'Original sin efectos' : 'Procesado activo',
+      effectsBypassed ? 'Comparando tu voz sin procesar' : 'Todos tus ajustes aplicados',
+      false,
+      1800
+    );
   });
 
   // Routing & Processing Toggles
@@ -1654,6 +2101,8 @@ function wireEvents() {
   rngRnnoiseAmount.addEventListener('input', () => {
     const pct = Number(rngRnnoiseAmount.value);
     currentSettings.dsp.rnnoiseAmount = Math.max(0, Math.min(1, pct / 100));
+    syncSliderVars(rngRnnoiseAmount);
+    rngRnnoiseAmount.setAttribute('aria-valuetext', `${pct} %`);
     valRnnoiseAmount.textContent = `${pct} %`;
     pushDspLive();
   });
@@ -1680,6 +2129,20 @@ function wireEvents() {
     currentSettings.dsp.toneY = 0;
     updateToneVisual(0, 0);
     pushDspLive();
+  });
+  tonePad.addEventListener('keydown', (ev) => {
+    const step = 0.08;
+    let moved = false;
+    if (ev.key === 'ArrowLeft') { currentSettings.dsp.toneX = Math.max(-1, currentSettings.dsp.toneX - step); moved = true; }
+    else if (ev.key === 'ArrowRight') { currentSettings.dsp.toneX = Math.min(1, currentSettings.dsp.toneX + step); moved = true; }
+    else if (ev.key === 'ArrowUp') { currentSettings.dsp.toneY = Math.min(1, currentSettings.dsp.toneY + step); moved = true; }
+    else if (ev.key === 'ArrowDown') { currentSettings.dsp.toneY = Math.max(-1, currentSettings.dsp.toneY - step); moved = true; }
+    else if (ev.key === 'Home' || ev.key === '0') { currentSettings.dsp.toneX = 0; currentSettings.dsp.toneY = 0; moved = true; }
+    if (moved) {
+      ev.preventDefault();
+      updateToneVisual(currentSettings.dsp.toneX, currentSettings.dsp.toneY);
+      pushDspLive();
+    }
   });
 
   selInput.addEventListener('change', () => void applyDeviceRouting());
@@ -1769,13 +2232,21 @@ async function bootstrap() {
     if (m.statusMessage) {
       engineLiveLabel.textContent = m.statusMessage;
     }
-    const srMismatch =
-      Boolean(currentSettings.dsp.rnnoiseEnabled) &&
-      m.sampleRate > 0 &&
-      Math.abs(m.sampleRate - 48000) >= 100;
-    rnnoiseSrWarn.hidden = !srMismatch;
-    if (srMismatch) {
-      rnnoiseSrWarn.textContent = `RNNoise requiere 48 kHz (mic en ${(m.sampleRate / 1000).toFixed(1)} kHz).`;
+    const vtState = m.voiceTestState ?? 'idle';
+    const vtProg = Math.round((m.voiceTestProgress ?? 0) * 100);
+    btnVoiceTest.classList.toggle('recording', vtState === 'recording');
+    btnVoiceTest.classList.toggle('playing', vtState === 'playing');
+    btnVoiceTest.setAttribute('aria-pressed', String(vtState !== 'idle'));
+    if (vtState === 'recording') {
+      lblVoiceTest.textContent = `Grabando ${vtProg}%`;
+    } else if (vtState === 'playing') {
+      lblVoiceTest.textContent = `Escuchando ${vtProg}%`;
+    } else {
+      lblVoiceTest.textContent = 'Probar 5 s';
+    }
+    if (typeof m.bypassEffects === 'boolean' && m.bypassEffects !== effectsBypassed) {
+      effectsBypassed = m.bypassEffects;
+      btnAbBypass.setAttribute('aria-pressed', String(effectsBypassed));
     }
 
     if (!onboardingOverlay.hidden) {

@@ -2,6 +2,39 @@
 
 Todos los cambios relevantes de **Kora Mic** se documentan aquí siguiendo [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y versionado semántico.
 
+## [1.1.0] — 2026-12-28
+
+### Añadido
+- **Mezclador de audio del sistema:** nueva pestaña *Mezclador* para controlar volumen, silencio y nivel en vivo de cada aplicación (juegos, música, navegador, llamadas y sonidos del sistema) más volumen maestro, restablecimiento al `100 %` y acceso directo al ruteo de Windows.
+- **Auto-ajustar (4 s):** calibra automáticamente la Ganancia y el Umbral del Noise Gate según el ruido de fondo y el volumen real de tu voz.
+- **Probar 5 s en memoria:** graba hasta 5 segundos sin escribir archivos en disco y los reproduce en tus auriculares (Bus A) para escuchar tu voz real.
+- **Original A/B:** compara al instante tu voz sin efectos contra tu voz procesada manteniendo la misma ganancia.
+- **Reconexión automática USB:** detecta errores o desconexiones de micrófono y reinicia el ruteo automáticamente.
+- **Bandeja mejorada:** tooltip vivo con el perfil activo / estado de silencio y submenú *Perfiles de voz*.
+- **Accesibilidad:** navegación por teclado en pestañas (`ArrowLeft`/`ArrowRight`/`Home`/`End`), perillas, faders y panel 2D de Tono.
+- **Release CI:** empaquetado y subida automática del `.zip` portable para el actualizador integrado.
+
+### Cambiado
+- **RNNoise universal:** ahora funciona en cualquier frecuencia de muestreo (`44.1 / 48 / 96 kHz`) gracias al remuestreador streaming sin asignaciones.
+- **De-Esser de banda dividida:** atenúa únicamente las sibilancias (~6.2 kHz) preservando graves y vocales.
+- **Limitador suave C¹-continuo** (`-1.0 dBFS` knee / `-0.2 dBFS` techo) y detección precisa de saturación real.
+- **Pitch Shifter adaptable** a la frecuencia de muestreo (~22 ms constantes).
+- **Peak-Hold real** en los medidores de salida con caída suave (~14 dB/s).
+- **Enumeración nativa de procesos** (`ToolHelp32`) en lugar de ejecutar `tasklist.exe` cada 4 s.
+
+## [1.0.3] — 2026-12-21
+
+### Añadido
+- Atajos globales directos por perfil concreto con grabador interactivo.
+- Prioridad (`▲`/`▼`) y retorno opcional al perfil base en *Cambio automático*.
+- Toggle de **Iniciar con Windows** y botón **Abrir carpeta de configuración**.
+- Control de intensidad para RNNoise e íconos linograbado `K` (bandeja transparente con marco crema).
+
+### Corregido
+- `Oír en A` ahora cambia solo el monitor sin cortar Bus B.
+- Actualizador filtra versiones preliminares y borradores.
+- Tooltip de *Cuerpo grave* corregido a `115 Hz` y pausa de medidores al minimizar.
+
 ## [1.0.2] — 2026-12-19
 
 ### Cambiado

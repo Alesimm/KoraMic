@@ -102,6 +102,15 @@
         <section class="col col-left" aria-label="Entrada de micrófono">
           <div class="col-header">
             <span class="col-title">Entrada</span>
+            <button
+              id="btn-auto-calibrate"
+              type="button"
+              class="mini-action-btn"
+              data-guide-title="Auto-ajuste inteligente"
+              data-guide-desc="Mide el ruido de tu habitación y el volumen de tu voz durante 4 segundos para ajustar automáticamente la Ganancia y el Umbral del Noise Gate."
+            >
+              Auto-ajustar
+            </button>
           </div>
 
           <div
@@ -208,14 +217,15 @@
 
         <!-- CENTER COLUMN: ECUALIZACIÓN / EXPERIMENTAL / ÍCONOS -->
         <section class="col col-center" aria-label="Ecualización y ajustes de voz">
-          <div class="tabs-bar" role="tablist">
-            <button type="button" class="tab-btn active" data-tab="eq" role="tab" aria-selected="true">Ecualización</button>
-            <button type="button" class="tab-btn" data-tab="lab" role="tab" aria-selected="false">Experimental</button>
+          <div class="tabs-bar" role="tablist" aria-label="Secciones de consola">
+            <button type="button" id="tab-btn-eq" class="tab-btn active" data-tab="eq" role="tab" aria-selected="true">Ecualización</button>
+            <button type="button" id="tab-btn-lab" class="tab-btn" data-tab="lab" role="tab" aria-selected="false" tabindex="-1">Experimental</button>
+            <button type="button" id="tab-btn-mixer" class="tab-btn" data-tab="mixer" role="tab" aria-selected="false" tabindex="-1">Mezclador</button>
             <span id="tab-indicator" class="tab-indicator"></span>
           </div>
 
           <!-- TAB 1: ECUALIZACIÓN (matches reference mockup) -->
-          <div class="tab-pane active" id="panel-eq">
+          <div class="tab-pane active" id="panel-eq" role="tabpanel" aria-labelledby="tab-btn-eq">
             <div class="section-row-head">
               <span class="section-title">Ecualizador de 3 bandas</span>
               <span class="section-hint">Doble clic restablece a 0 dB</span>
@@ -365,11 +375,8 @@
                   </div>
                 </div>
                 <div class="rnnoise-extra" id="rnnoise-extra">
-                  <input id="rng-rnnoise-amount" type="range" min="0" max="100" step="5" value="85" class="rnnoise-slider" aria-label="Intensidad de supresión IA" />
+                  <input id="rng-rnnoise-amount" type="range" min="0" max="100" step="5" value="85" class="brand-slider rnnoise-slider" aria-label="Intensidad de supresión IA" />
                   <span id="val-rnnoise-amount" class="switch-meta">85 %</span>
-                </div>
-                <div id="rnnoise-sr-warn" class="rnnoise-sr-warn" hidden>
-                  RNNoise requiere 48 kHz (tu mic está a otro muestreo).
                 </div>
 
                 <div
@@ -405,7 +412,7 @@
           </div>
 
           <!-- TAB 2: EXPERIMENTAL -->
-          <div class="tab-pane" id="panel-lab">
+          <div class="tab-pane" id="panel-lab" role="tabpanel" aria-labelledby="tab-btn-lab" hidden>
             <div class="section-row-head">
               <span class="section-title">Laboratorio de textura vocal</span>
               <span class="section-hint">Activa «Oír en A» para escucharlo en vivo</span>
@@ -531,6 +538,56 @@
               <strong>Consejo rápido:</strong> Pulsa <b>Oír en A</b> a la izquierda para escuchar tu voz en tus auriculares mientras mueves el panel <b>Tono</b> o estos efectos.
             </div>
           </div>
+
+          <!-- TAB 3: MEZCLADOR DEL SISTEMA -->
+          <div class="tab-pane" id="panel-mixer" role="tabpanel" aria-labelledby="tab-btn-mixer" hidden>
+            <div class="mixer-toolbar">
+              <select id="sel-mixer-device" class="studio-select mixer-dev-select" aria-label="Dispositivo de salida del mezclador"></select>
+              <button
+                id="btn-mixer-reset"
+                type="button"
+                class="mini-action-btn"
+                data-guide-title="Restablecer volúmenes"
+                data-guide-desc="Vuelve todas las aplicaciones al 100 % y quita cualquier silencio individual."
+              >
+                100 %
+              </button>
+              <button
+                id="btn-mixer-routing"
+                type="button"
+                class="mini-action-btn"
+                data-guide-title="Ruteo de Windows"
+                data-guide-desc="Abre la configuración de Windows para elegir qué dispositivo de salida usa cada aplicación."
+              >
+                Ruteo
+              </button>
+            </div>
+
+            <div
+              class="mixer-master-card"
+              data-guide-title="Volumen maestro de Windows"
+              data-guide-desc="Controla el volumen general del dispositivo de salida seleccionado y muestra su nivel en vivo."
+            >
+              <button id="btn-mixer-master-mute" type="button" class="mixer-mute-btn" aria-pressed="false" title="Silenciar salida principal">
+                🔊
+              </button>
+              <div class="mixer-chan-body">
+                <div class="mixer-chan-top">
+                  <strong>Salida principal</strong>
+                  <span id="mixer-master-dev-label" class="mixer-exe-lbl">—</span>
+                </div>
+                <div class="mixer-slider-wrap">
+                  <div class="mixer-peak-track" aria-hidden="true">
+                    <div id="meter-mixer-master" class="mixer-peak-fill"></div>
+                  </div>
+                  <input id="rng-mixer-master" type="range" min="0" max="100" step="1" value="100" class="brand-slider" aria-label="Volumen maestro" />
+                </div>
+              </div>
+              <span id="val-mixer-master" class="mixer-pct">100 %</span>
+            </div>
+
+            <div id="mixer-sessions-list" class="mixer-sessions-list" aria-live="polite"></div>
+          </div>
         </section>
 
         <!-- RIGHT COLUMN: SALIDA -->
@@ -565,6 +622,31 @@
             <div class="h-scale">
               <span>−60</span><span>−36</span><span>−18</span><span>−6</span><span>0</span>
             </div>
+          </div>
+
+          <div class="voice-check-row">
+            <button
+              id="btn-voice-test"
+              type="button"
+              class="soft-btn led-btn compact-tool-btn"
+              aria-pressed="false"
+              data-guide-title="Prueba rápida de 5 segundos"
+              data-guide-desc="Graba hasta 5 segundos en memoria (sin guardar archivos en tu PC) y te lo reproduce en tus auriculares para escuchar tu voz real."
+            >
+              <span class="btn-led"></span>
+              <span id="lbl-voice-test">Probar 5 s</span>
+            </button>
+            <button
+              id="btn-ab-bypass"
+              type="button"
+              class="soft-btn led-btn compact-tool-btn"
+              aria-pressed="false"
+              data-guide-title="Comparador Original A/B"
+              data-guide-desc="Desactiva temporalmente todos los efectos para comparar al instante tu voz original contra tu voz mejorada."
+            >
+              <span class="btn-led"></span>
+              <span>Original A/B</span>
+            </button>
           </div>
 
           <div class="bus-devices">
@@ -674,7 +756,7 @@
             <div class="sv-sidebar-foot">
               <div class="sv-meta-row">
                 <span>Kora Mic</span>
-                <span id="sv-sidebar-version" class="version-tag">v1.0.3</span>
+                <span id="sv-sidebar-version" class="version-tag">v1.1.0</span>
               </div>
               <button id="btn-quit-app" type="button" class="sv-quit-btn">Salir por completo</button>
             </div>
@@ -950,7 +1032,7 @@
                   <div>
                     <div class="sv-inline-title">
                       <span class="sv-row-title">Versión instalada</span>
-                      <span id="app-version-label" class="version-tag">v1.0.3</span>
+                      <span id="app-version-label" class="version-tag">v1.1.0</span>
                     </div>
                     <span id="update-status-inline" class="sv-row-sub">Comprobación automática cada 30 minutos</span>
                   </div>

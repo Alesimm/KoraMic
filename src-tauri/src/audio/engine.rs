@@ -41,18 +41,34 @@ pub struct MeterSnapshot {
     pub sample_rate: u32,
     pub active: bool,
     pub status_message: String,
+    pub voice_test_state: String,
+    pub voice_test_progress: f32,
+    pub bypass_effects: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationResult {
+    pub gain_db: f32,
+    pub gate_threshold_db: f32,
+    pub noise_floor_db: f32,
+    pub speech_db: f32,
 }
 
 pub struct AtomicMeters {
     input_db: AtomicU32,
     output_db: AtomicU32,
     peak_db: AtomicU32,
+    peak_ts_ms: AtomicU32,
     gain_reduction_db: AtomicU32,
     gate_open: AtomicBool,
     clip_latched: AtomicBool,
     clip_ts_ms: AtomicU32,
     sample_rate: AtomicU32,
     active: AtomicBool,
+    pub stream_error: AtomicBool,
+    pub voice_test_mode: AtomicU32,
+    pub voice_test_progress: AtomicU32,
 }
 
 impl AtomicMeters {
@@ -61,12 +77,16 @@ impl AtomicMeters {
             input_db: AtomicU32::new((-96.0_f32).to_bits()),
             output_db: AtomicU32::new((-96.0_f32).to_bits()),
             peak_db: AtomicU32::new((-96.0_f32).to_bits()),
+            peak_ts_ms: AtomicU32::new(0),
             gain_reduction_db: AtomicU32::new((0.0_f32).to_bits()),
             gate_open: AtomicBool::new(false),
             clip_latched: AtomicBool::new(false),
             clip_ts_ms: AtomicU32::new(0),
             sample_rate: AtomicU32::new(48000),
             active: AtomicBool::new(false),
+            stream_error: AtomicBool::new(false),
+            voice_test_mode: AtomicU32::new(0),
+            voice_test_progress: AtomicU32::new((0.0_f32).to_bits()),
         }
     }
 
@@ -74,10 +94,27 @@ impl AtomicMeters {
         self.clip_latched.store(false, Ordering::Relaxed);
     }
 
-    pub fn snapshot(&self, status_message: String, start_instant: Instant) -> MeterSnapshot {
+    #[inline]
+    fn decayed_peak_db(&self, now_ms: u32) -> f32 {
+        let held = f32::from_bits(self.peak_db.load(Ordering::Relaxed));
+        let held_ts = self.peak_ts_ms.load(Ordering::Relaxed);
+        let elapsed = now_ms.saturating_sub(held_ts);
+        if elapsed <= 650 {
+            held
+        } else {
+            (held - ((elapsed - 650) as f32 * 0.014)).max(-96.0)
+        }
+    }
+
+    pub fn snapshot(
+        &self,
+        status_message: String,
+        start_instant: Instant,
+        bypass_effects: bool,
+    ) -> MeterSnapshot {
         let out_db = f32::from_bits(self.output_db.load(Ordering::Relaxed));
-        let peak_db = f32::from_bits(self.peak_db.load(Ordering::Relaxed));
         let now_ms = start_instant.elapsed().as_millis() as u32;
+        let peak_db = self.decayed_peak_db(now_ms);
         let last_clip = self.clip_ts_ms.load(Ordering::Relaxed);
         let mut clipping = self.clip_latched.load(Ordering::Relaxed);
         if clipping && now_ms.saturating_sub(last_clip) > 2200 {
@@ -97,6 +134,12 @@ impl AtomicMeters {
             "silent"
         };
 
+        let voice_test_state = match self.voice_test_mode.load(Ordering::Relaxed) {
+            1 => "recording",
+            2 => "playing",
+            _ => "idle",
+        };
+
         MeterSnapshot {
             input_db: f32::from_bits(self.input_db.load(Ordering::Relaxed)),
             output_db: out_db,
@@ -108,6 +151,9 @@ impl AtomicMeters {
             sample_rate: self.sample_rate.load(Ordering::Relaxed),
             active: self.active.load(Ordering::Relaxed),
             status_message,
+            voice_test_state: voice_test_state.to_string(),
+            voice_test_progress: f32::from_bits(self.voice_test_progress.load(Ordering::Relaxed)),
+            bypass_effects,
         }
     }
 }
@@ -198,12 +244,22 @@ struct ActiveStreams {
     mon_prod_slot: Arc<Mutex<Option<ringbuf::HeapProd<f32>>>>,
 }
 
+struct VoiceTestState {
+    samples: Vec<f32>,
+    max_samples: usize,
+    play_pos: usize,
+    prev_mon_enabled: bool,
+}
+
 pub struct AudioEngine {
     pub params: Arc<AtomicDspParams>,
     pub meters: Arc<AtomicMeters>,
     start_instant: Instant,
     streams: Mutex<Option<ActiveStreams>>,
     status_message: Mutex<String>,
+    calibrating: Arc<AtomicBool>,
+    calib_samples: Arc<Mutex<Vec<f32>>>,
+    voice_test_buf: Arc<Mutex<VoiceTestState>>,
 }
 
 // `cpal::Stream` on Windows contains raw pointers (`*mut ()`) that are safe to drop from the
@@ -218,15 +274,162 @@ impl AudioEngine {
             start_instant: Instant::now(),
             streams: Mutex::new(None),
             status_message: Mutex::new("Motor listo".to_string()),
+            calibrating: Arc::new(AtomicBool::new(false)),
+            calib_samples: Arc::new(Mutex::new(Vec::with_capacity(512))),
+            voice_test_buf: Arc::new(Mutex::new(VoiceTestState {
+                samples: Vec::new(),
+                max_samples: 48000 * 2 * 5,
+                play_pos: 0,
+                prev_mon_enabled: false,
+            })),
         }
     }
 
     pub fn get_meters(&self) -> MeterSnapshot {
         let msg = self.status_message.lock().clone();
-        self.meters.snapshot(msg, self.start_instant)
+        let bypass = self.params.bypass_effects.load(Ordering::Relaxed);
+        self.meters.snapshot(msg, self.start_instant, bypass)
+    }
+
+    pub fn has_stream_error(&self) -> bool {
+        self.meters.stream_error.load(Ordering::Relaxed)
+    }
+
+    pub fn start_calibration(&self) {
+        self.calib_samples.lock().clear();
+        self.calibrating.store(true, Ordering::SeqCst);
+    }
+
+    pub fn finish_calibration(&self) -> Result<CalibrationResult, String> {
+        self.calibrating.store(false, Ordering::SeqCst);
+        let mut samples: Vec<f32> = self
+            .calib_samples
+            .lock()
+            .drain(..)
+            .filter(|v| v.is_finite() && *v > -95.0)
+            .collect();
+
+        if samples.len() < 20 {
+            return Err(
+                "No se detectó voz suficiente. Habla a tu volumen normal durante los 4 segundos."
+                    .to_string(),
+            );
+        }
+
+        samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let pct = |slice: &[f32], p: f32| -> f32 {
+            let idx = ((slice.len() - 1) as f32 * p).round() as usize;
+            slice[idx.min(slice.len() - 1)]
+        };
+
+        let p85_all = pct(&samples, 0.85);
+        if p85_all < -58.0 {
+            return Err(
+                "No se detectó voz suficiente. Habla a tu volumen normal durante los 4 segundos."
+                    .to_string(),
+            );
+        }
+
+        let noise_floor_db = pct(&samples, 0.20).clamp(-78.0, -28.0);
+        let voice_cut = (noise_floor_db + 4.5).max(-56.0);
+        let speech_blocks: Vec<f32> = samples.into_iter().filter(|&v| v > voice_cut).collect();
+        let speech_db = if speech_blocks.len() >= 8 {
+            pct(&speech_blocks, 0.85)
+        } else {
+            p85_all
+        };
+
+        let gain_db = (((-16.0 - speech_db) * 2.0).round() / 2.0).clamp(-18.0, 18.0);
+        let post_noise = noise_floor_db + gain_db;
+        let gate_threshold_db = (post_noise + 6.5).round().clamp(-64.0, -24.0).min(-24.0);
+
+        Ok(CalibrationResult {
+            gain_db,
+            gate_threshold_db,
+            noise_floor_db,
+            speech_db,
+        })
+    }
+
+    pub fn start_voice_test(
+        &self,
+        monitor_output_name: Option<&str>,
+        current_monitor_enabled: bool,
+    ) -> Result<(), String> {
+        let mode = self.meters.voice_test_mode.load(Ordering::Relaxed);
+        if mode == 1 {
+            // Stop recording early and start playing immediately if enough samples
+            let mut vt = self.voice_test_buf.lock();
+            if vt.samples.len() >= 4800 {
+                vt.play_pos = 0;
+                self.meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
+                self.meters.voice_test_mode.store(2, Ordering::SeqCst);
+            } else {
+                vt.samples.clear();
+                let prev = vt.prev_mon_enabled;
+                drop(vt);
+                self.meters.voice_test_mode.store(0, Ordering::SeqCst);
+                self.meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
+                if !prev {
+                    let _ = self.set_monitor_enabled(monitor_output_name, false);
+                }
+            }
+            return Ok(());
+        }
+        if mode == 2 {
+            // Cancel playback
+            return self.stop_voice_test(monitor_output_name);
+        }
+
+        let in_sr = self.meters.sample_rate.load(Ordering::Relaxed).max(8000) as usize;
+        let max_samples = in_sr * 2 * 5;
+        {
+            let mut vt = self.voice_test_buf.lock();
+            vt.samples.clear();
+            vt.samples.reserve(max_samples);
+            vt.max_samples = max_samples;
+            vt.play_pos = 0;
+            vt.prev_mon_enabled = current_monitor_enabled;
+        }
+
+        if !current_monitor_enabled {
+            let target_mon = match monitor_output_name {
+                Some(s) if !s.trim().is_empty() && s != "none" => s,
+                _ => "default",
+            };
+            let _ = self.set_monitor_enabled(Some(target_mon), true);
+        }
+
+        self.meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
+        self.meters.voice_test_mode.store(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub fn stop_voice_test(&self, monitor_output_name: Option<&str>) -> Result<(), String> {
+        let prev = {
+            let mut vt = self.voice_test_buf.lock();
+            vt.samples.clear();
+            vt.play_pos = 0;
+            vt.prev_mon_enabled
+        };
+        self.meters.voice_test_mode.store(0, Ordering::SeqCst);
+        self.meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
+        if !prev {
+            let _ = self.set_monitor_enabled(monitor_output_name, false);
+        }
+        Ok(())
+    }
+
+    pub fn poll_voice_test_cleanup(&self, monitor_output_name: Option<&str>) {
+        if self.meters.voice_test_mode.load(Ordering::Relaxed) == 3 {
+            let _ = self.stop_voice_test(monitor_output_name);
+        }
     }
 
     pub fn stop(&self) {
+        self.calibrating.store(false, Ordering::SeqCst);
+        self.meters.voice_test_mode.store(0, Ordering::SeqCst);
+        self.meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
         *self.streams.lock() = None;
         self.meters.active.store(false, Ordering::Relaxed);
         *self.status_message.lock() = "Motor detenido".to_string();
@@ -250,8 +453,15 @@ impl AudioEngine {
             if let Some(dev) = find_output_device(monitor_output_name) {
                 let rb = HeapRb::<f32>::new(active.rb_cap.max(4096));
                 let (prod, cons) = rb.split();
-                match build_output_stream(&dev, cons, active.in_sr, Arc::clone(&self.params), false)
-                    .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
+                match build_output_stream(
+                    &dev,
+                    cons,
+                    active.in_sr,
+                    Arc::clone(&self.params),
+                    false,
+                    None,
+                )
+                .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
                 {
                     Ok(stream) => {
                         active._monitor_out = Some(stream);
@@ -309,8 +519,15 @@ impl AudioEngine {
         let (mut main_prod, main_out_stream) = if let Some(dev) = main_dev {
             let rb = HeapRb::<f32>::new(rb_cap.max(4096));
             let (prod, cons) = rb.split();
-            match build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), true)
-                .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
+            match build_output_stream(
+                &dev,
+                cons,
+                in_sr,
+                Arc::clone(&self.params),
+                true,
+                Some(Arc::clone(&self.meters)),
+            )
+            .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
             {
                 Ok(stream) => (Some(prod), Some(stream)),
                 Err(e) => {
@@ -325,8 +542,15 @@ impl AudioEngine {
         let (mon_prod_init, mon_out_stream) = if let Some(dev) = mon_dev {
             let rb = HeapRb::<f32>::new(rb_cap.max(4096));
             let (prod, cons) = rb.split();
-            match build_output_stream(&dev, cons, in_sr, Arc::clone(&self.params), false)
-                .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
+            match build_output_stream(
+                &dev,
+                cons,
+                in_sr,
+                Arc::clone(&self.params),
+                false,
+                None,
+            )
+            .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
             {
                 Ok(stream) => (Some(prod), Some(stream)),
                 Err(e) => {
@@ -342,13 +566,18 @@ impl AudioEngine {
 
         let params = Arc::clone(&self.params);
         let meters = Arc::clone(&self.meters);
+        let calibrating = Arc::clone(&self.calibrating);
+        let calib_samples = Arc::clone(&self.calib_samples);
+        let voice_test_buf = Arc::clone(&self.voice_test_buf);
         let start_instant = self.start_instant;
         meters.sample_rate.store(in_sr, Ordering::Relaxed);
+        meters.stream_error.store(false, Ordering::Relaxed);
 
         let err_meters = Arc::clone(&self.meters);
         let err_fn = move |err: cpal::StreamError| {
             eprintln!("KoraMic input stream error: {err}");
             err_meters.active.store(false, Ordering::Relaxed);
+            err_meters.stream_error.store(true, Ordering::Relaxed);
         };
 
         let mut processor = VoiceProcessor::new(in_sr as f32);
@@ -366,6 +595,9 @@ impl AudioEngine {
                         &params,
                         &meters,
                         start_instant,
+                        &calibrating,
+                        &calib_samples,
+                        &voice_test_buf,
                         main_prod.as_mut(),
                         &mon_prod_cb,
                     );
@@ -385,6 +617,9 @@ impl AudioEngine {
                         &params,
                         &meters,
                         start_instant,
+                        &calibrating,
+                        &calib_samples,
+                        &voice_test_buf,
                         main_prod.as_mut(),
                         &mon_prod_cb,
                     );
@@ -404,6 +639,9 @@ impl AudioEngine {
                         &params,
                         &meters,
                         start_instant,
+                        &calibrating,
+                        &calib_samples,
+                        &voice_test_buf,
                         main_prod.as_mut(),
                         &mon_prod_cb,
                     );
@@ -449,6 +687,9 @@ fn handle_input_samples<I: Iterator<Item = f32>>(
     params: &AtomicDspParams,
     meters: &AtomicMeters,
     start_instant: Instant,
+    calibrating: &AtomicBool,
+    calib_samples: &Mutex<Vec<f32>>,
+    voice_test_buf: &Mutex<VoiceTestState>,
     mut main_prod: Option<&mut ringbuf::HeapProd<f32>>,
     mon_prod_slot: &Mutex<Option<ringbuf::HeapProd<f32>>>,
 ) {
@@ -477,32 +718,87 @@ fn handle_input_samples<I: Iterator<Item = f32>>(
     let snap = params.snapshot();
     let metrics = processor.process_stereo_block(scratch, &snap);
 
-    meters
-        .input_db
-        .store(linear_to_db(metrics.input_rms).to_bits(), Ordering::Relaxed);
-    meters
-        .output_db
-        .store(linear_to_db(metrics.output_rms).to_bits(), Ordering::Relaxed);
-    meters
-        .peak_db
-        .store(linear_to_db(metrics.output_peak).to_bits(), Ordering::Relaxed);
+    let in_db = linear_to_db(metrics.input_rms);
+    let out_db = linear_to_db(metrics.output_rms);
+    let block_peak_db = linear_to_db(metrics.output_peak);
+    let now_ms = start_instant.elapsed().as_millis() as u32;
+
+    meters.input_db.store(in_db.to_bits(), Ordering::Relaxed);
+    meters.output_db.store(out_db.to_bits(), Ordering::Relaxed);
+
+    let decayed = meters.decayed_peak_db(now_ms);
+    if block_peak_db >= decayed {
+        meters.peak_db.store(block_peak_db.to_bits(), Ordering::Relaxed);
+        meters.peak_ts_ms.store(now_ms, Ordering::Relaxed);
+    }
+
     meters
         .gain_reduction_db
         .store(metrics.gain_reduction_db.to_bits(), Ordering::Relaxed);
     meters.gate_open.store(metrics.gate_open, Ordering::Relaxed);
     if metrics.clipped {
         meters.clip_latched.store(true, Ordering::Relaxed);
-        meters
-            .clip_ts_ms
-            .store(start_instant.elapsed().as_millis() as u32, Ordering::Relaxed);
+        meters.clip_ts_ms.store(now_ms, Ordering::Relaxed);
     }
 
+    if calibrating.load(Ordering::Relaxed) {
+        if let Some(mut buf) = calib_samples.try_lock() {
+            if buf.len() < 4096 {
+                buf.push(in_db);
+            }
+        }
+    }
+
+    // Bus B (Korabus) always receives live processed audio uninterrupted
     if let Some(prod) = main_prod.as_deref_mut() {
         let _ = prod.push_slice(scratch);
     }
-    if let Some(mut guard) = mon_prod_slot.try_lock() {
-        if let Some(prod) = guard.as_mut() {
-            let _ = prod.push_slice(scratch);
+
+    let vt_mode = meters.voice_test_mode.load(Ordering::Relaxed);
+    match vt_mode {
+        1 => {
+            // Recording 5s voice test into memory — skip monitor to prevent distracting echo
+            if let Some(mut vt) = voice_test_buf.try_lock() {
+                let remaining = vt.max_samples.saturating_sub(vt.samples.len());
+                let to_copy = remaining.min(scratch.len());
+                vt.samples.extend_from_slice(&scratch[..to_copy]);
+                let prog = (vt.samples.len() as f32 / vt.max_samples.max(1) as f32).clamp(0.0, 1.0);
+                meters.voice_test_progress.store(prog.to_bits(), Ordering::Relaxed);
+                if vt.samples.len() >= vt.max_samples {
+                    vt.play_pos = 0;
+                    meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
+                    meters.voice_test_mode.store(2, Ordering::SeqCst);
+                }
+            }
+        }
+        2 => {
+            // Playing back recorded 5s test to Bus A (Monitor) headphones
+            if let Some(mut vt) = voice_test_buf.try_lock() {
+                let start = vt.play_pos.min(vt.samples.len());
+                let end = (start + scratch.len()).min(vt.samples.len());
+                if start < end {
+                    if let Some(mut guard) = mon_prod_slot.try_lock() {
+                        if let Some(prod) = guard.as_mut() {
+                            let _ = prod.push_slice(&vt.samples[start..end]);
+                        }
+                    }
+                    vt.play_pos = end;
+                    let prog = (vt.play_pos as f32 / vt.samples.len().max(1) as f32).clamp(0.0, 1.0);
+                    meters.voice_test_progress.store(prog.to_bits(), Ordering::Relaxed);
+                } else {
+                    vt.samples.clear();
+                    vt.play_pos = 0;
+                    meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
+                    meters.voice_test_mode.store(3, Ordering::SeqCst);
+                }
+            }
+        }
+        _ => {
+            if let Some(mut guard) = mon_prod_slot.try_lock() {
+                if let Some(prod) = guard.as_mut() {
+                    let _ = prod.push_slice(scratch);
+                }
+            }
         }
     }
 }
@@ -513,6 +809,7 @@ fn build_output_stream(
     in_sr: u32,
     params: Arc<AtomicDspParams>,
     is_bus_b: bool,
+    err_meters: Option<Arc<AtomicMeters>>,
 ) -> Result<Stream, String> {
     let supported = dev
         .default_output_config()
@@ -582,7 +879,12 @@ fn build_output_stream(
         (l, r)
     };
 
-    let err_fn = |err| eprintln!("KoraMic output stream error: {err}");
+    let err_fn = move |err| {
+        eprintln!("KoraMic output stream error: {err}");
+        if let Some(ref m) = err_meters {
+            m.stream_error.store(true, Ordering::Relaxed);
+        }
+    };
 
     let stream = match out_fmt {
         SampleFormat::F32 => dev.build_output_stream(

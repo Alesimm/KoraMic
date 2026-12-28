@@ -202,14 +202,16 @@ struct GranularPitchShifter {
     buf: Vec<f32>,
     write_pos: usize,
     phase: f32,
+    window: f32,
 }
 
 impl GranularPitchShifter {
-    fn new() -> Self {
+    fn new(sample_rate: f32) -> Self {
         Self {
-            buf: vec![0.0; 2048],
+            buf: vec![0.0; 4096],
             write_pos: 0,
             phase: 0.0,
+            window: (0.022 * sample_rate).clamp(256.0, 3800.0),
         }
     }
 
@@ -229,7 +231,7 @@ impl GranularPitchShifter {
     #[inline]
     fn process(&mut self, input: f32, semitones: f32) -> f32 {
         let ratio = 2.0_f32.powf(semitones.clamp(-6.0, 6.0) / 12.0);
-        let window = 960.0_f32;
+        let window = self.window;
         self.buf[self.write_pos] = input;
 
         let d1 = self.phase * window + 16.0;
@@ -287,6 +289,8 @@ pub struct DspParams {
     pub bus_a_gain_db: f32,
     #[serde(default)]
     pub bus_b_gain_db: f32,
+    #[serde(skip)]
+    pub bypass_effects: bool,
 }
 
 impl Default for DspParams {
@@ -317,6 +321,7 @@ impl Default for DspParams {
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
+            bypass_effects: false,
         }
     }
 }
@@ -348,6 +353,7 @@ pub struct AtomicDspParams {
     pub bus_b_enabled: AtomicBool,
     pub bus_a_gain_db: AtomicU32,
     pub bus_b_gain_db: AtomicU32,
+    pub bypass_effects: AtomicBool,
 }
 
 impl AtomicDspParams {
@@ -378,6 +384,7 @@ impl AtomicDspParams {
             bus_b_enabled: AtomicBool::new(p.bus_b_enabled),
             bus_a_gain_db: AtomicU32::new(p.bus_a_gain_db.to_bits()),
             bus_b_gain_db: AtomicU32::new(p.bus_b_gain_db.to_bits()),
+            bypass_effects: AtomicBool::new(false),
         }
     }
 
@@ -436,6 +443,7 @@ impl AtomicDspParams {
             bus_b_enabled: self.bus_b_enabled.load(Ordering::Relaxed),
             bus_a_gain_db: f32::from_bits(self.bus_a_gain_db.load(Ordering::Relaxed)),
             bus_b_gain_db: f32::from_bits(self.bus_b_gain_db.load(Ordering::Relaxed)),
+            bypass_effects: self.bypass_effects.load(Ordering::Relaxed),
         }
     }
 }
@@ -493,8 +501,20 @@ pub struct VoiceProcessor {
     rnnoise_pos: usize,
     rnnoise_read_pos: usize,
     rnnoise_ready: bool,
-    // v0.7.0 Advanced Lab: De-Esser, Pitch Shifter, Room Reverb
-    deesser_bp: Biquad,
+    // Streaming linear resampler for non-48 kHz microphones (e.g. 44.1 / 96 kHz)
+    rn_in_phase: f32,
+    rn_prev_in: f32,
+    rn_has_prev_in: bool,
+    rn_out_phase: f32,
+    rn_curr_out: f32,
+    rn_next_out: f32,
+    rn_out_primed: bool,
+    rn_fifo: [f32; 1920],
+    rn_fifo_r: usize,
+    rn_fifo_w: usize,
+    rn_fifo_len: usize,
+    // Split-band De-Esser, Pitch Shifter, Room Reverb
+    deesser_bp: [Biquad; 2],
     deesser_env: f32,
     pitch_shifter: GranularPitchShifter,
     reverb: CompactReverb,
@@ -530,18 +550,123 @@ impl VoiceProcessor {
             rnnoise_pos: 0,
             rnnoise_read_pos: 0,
             rnnoise_ready: false,
-            deesser_bp: Biquad::identity(),
+            rn_in_phase: 0.0,
+            rn_prev_in: 0.0,
+            rn_has_prev_in: false,
+            rn_out_phase: 0.0,
+            rn_curr_out: 0.0,
+            rn_next_out: 0.0,
+            rn_out_primed: false,
+            rn_fifo: [0.0; 1920],
+            rn_fifo_r: 0,
+            rn_fifo_w: 0,
+            rn_fifo_len: 0,
+            deesser_bp: [Biquad::identity(); 2],
             deesser_env: 0.0,
-            pitch_shifter: GranularPitchShifter::new(),
+            pitch_shifter: GranularPitchShifter::new(sr),
             reverb: CompactReverb::new(sr),
         };
-        proc.deesser_bp.set_bandpass(sr, 6200.0, 1.5);
         for ch in 0..2 {
+            proc.deesser_bp[ch].set_bandpass(sr, 6200.0, 1.4);
             proc.hpf[ch].set_highpass(sr, 80.0, 0.707);
             proc.radio_bp[ch].set_bandpass(sr, 1250.0, 0.95);
         }
         proc.update_filters(&DspParams::default());
         proc
+    }
+
+    fn reset_rnnoise_state(&mut self) {
+        self.rnnoise_pos = 0;
+        self.rnnoise_read_pos = 0;
+        self.rnnoise_ready = false;
+        self.rn_in_phase = 0.0;
+        self.rn_prev_in = 0.0;
+        self.rn_has_prev_in = false;
+        self.rn_out_phase = 0.0;
+        self.rn_curr_out = 0.0;
+        self.rn_next_out = 0.0;
+        self.rn_out_primed = false;
+        self.rn_fifo_r = 0;
+        self.rn_fifo_w = 0;
+        self.rn_fifo_len = 0;
+    }
+
+    #[inline]
+    fn rn_fifo_push(&mut self, s: f32) {
+        if self.rn_fifo_len == self.rn_fifo.len() {
+            self.rn_fifo_r = (self.rn_fifo_r + 1) % self.rn_fifo.len();
+            self.rn_fifo_len -= 1;
+        }
+        self.rn_fifo[self.rn_fifo_w] = s;
+        self.rn_fifo_w = (self.rn_fifo_w + 1) % self.rn_fifo.len();
+        self.rn_fifo_len += 1;
+    }
+
+    #[inline]
+    fn rn_fifo_pop(&mut self) -> Option<f32> {
+        if self.rn_fifo_len == 0 {
+            return None;
+        }
+        let s = self.rn_fifo[self.rn_fifo_r];
+        self.rn_fifo_r = (self.rn_fifo_r + 1) % self.rn_fifo.len();
+        self.rn_fifo_len -= 1;
+        Some(s)
+    }
+
+    #[inline]
+    fn process_rnnoise_resampled(&mut self, dry_mono: f32) -> f32 {
+        let dt_48 = self.sample_rate / 48000.0;
+        let step_out = 48000.0 / self.sample_rate;
+
+        if !self.rn_has_prev_in {
+            self.rn_prev_in = dry_mono;
+            self.rn_has_prev_in = true;
+            self.rn_in_phase = 0.0;
+        }
+
+        while self.rn_in_phase <= 1.0 {
+            let s48 = self.rn_prev_in + (dry_mono - self.rn_prev_in) * self.rn_in_phase;
+            self.rnnoise_in[self.rnnoise_pos] = (s48 * 32768.0).clamp(-32768.0, 32767.0);
+            self.rnnoise_pos += 1;
+            if self.rnnoise_pos >= DenoiseState::FRAME_SIZE {
+                self.rnnoise_pos = 0;
+                self.denoiser
+                    .process_frame(&mut self.rnnoise_out, &self.rnnoise_in);
+                for i in 0..DenoiseState::FRAME_SIZE {
+                    let clean_s = self.rnnoise_out[i] / 32768.0;
+                    self.rn_fifo_push(clean_s);
+                }
+                self.rnnoise_ready = true;
+            }
+            self.rn_in_phase += dt_48;
+        }
+        self.rn_in_phase -= 1.0;
+        self.rn_prev_in = dry_mono;
+
+        if !self.rnnoise_ready {
+            return dry_mono;
+        }
+
+        if !self.rn_out_primed {
+            self.rn_curr_out = self.rn_fifo_pop().unwrap_or(dry_mono);
+            self.rn_next_out = self.rn_fifo_pop().unwrap_or(self.rn_curr_out);
+            self.rn_out_phase = 0.0;
+            self.rn_out_primed = true;
+        }
+
+        while self.rn_out_phase >= 1.0 {
+            self.rn_curr_out = self.rn_next_out;
+            if let Some(s) = self.rn_fifo_pop() {
+                self.rn_next_out = s;
+            } else {
+                self.rn_next_out = dry_mono;
+            }
+            self.rn_out_phase -= 1.0;
+        }
+
+        let clean = self.rn_curr_out + (self.rn_next_out - self.rn_curr_out) * self.rn_out_phase;
+        self.rn_out_phase += step_out;
+        clean
     }
 
     fn update_filters(&mut self, p: &DspParams) {
@@ -616,6 +741,10 @@ impl VoiceProcessor {
         let comp_rel = 1.0 - (-1.0 / (0.095 * self.sample_rate)).exp();
 
         let drive = params.drive_amount.clamp(0.0, 1.0);
+        let deess = params.deesser_amount.clamp(0.0, 1.0);
+        let deesser_att = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
+        let deesser_rel = 1.0 - (-1.0 / (0.045 * self.sample_rate)).exp();
+        let is_48k = (self.sample_rate - 48000.0).abs() < 50.0;
 
         let mut in_sq_sum = 0.0_f32;
         let mut out_sq_sum = 0.0_f32;
@@ -629,180 +758,197 @@ impl VoiceProcessor {
             let raw_l = samples[idx];
             let raw_r = samples[idx + 1];
 
+            if raw_l.abs().max(raw_r.abs()) >= 0.995 {
+                clipped = true;
+            }
+
             let mono_in = 0.5 * (raw_l + raw_r);
             in_sq_sum += mono_in * mono_in;
 
             let (mut l, mut r) = if params.mono { (mono_in, mono_in) } else { (raw_l, raw_r) };
 
-            if params.low_cut {
-                l = self.hpf[0].process(l);
-                r = self.hpf[1].process(r);
-            }
-
-            // Neural noise suppression (RNNoise / nnnoiseless at 48 kHz)
-            if params.rnnoise_enabled && (self.sample_rate - 48000.0).abs() < 100.0 && !params.muted {
-                let wet = params.rnnoise_amount.clamp(0.0, 1.0);
-                let dry_mono = 0.5 * (l + r);
-                self.rnnoise_in[self.rnnoise_pos] = (dry_mono * 32768.0).clamp(-32768.0, 32767.0);
-                self.rnnoise_pos += 1;
-
-                let clean = if self.rnnoise_ready {
-                    let s = self.rnnoise_out[self.rnnoise_read_pos] / 32768.0;
-                    self.rnnoise_read_pos += 1;
-                    if self.rnnoise_read_pos >= DenoiseState::FRAME_SIZE {
-                        self.rnnoise_read_pos = 0;
-                    }
-                    s
-                } else {
-                    dry_mono
-                };
-
-                if self.rnnoise_pos >= DenoiseState::FRAME_SIZE {
-                    self.rnnoise_pos = 0;
-                    self.denoiser
-                        .process_frame(&mut self.rnnoise_out, &self.rnnoise_in);
-                    self.rnnoise_read_pos = 0;
-                    self.rnnoise_ready = true;
+            if params.bypass_effects && !params.muted {
+                self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
+                l *= self.smooth_gain;
+                r *= self.smooth_gain;
+                self.gate_open = true;
+            } else {
+                if params.low_cut {
+                    l = self.hpf[0].process(l);
+                    r = self.hpf[1].process(r);
                 }
 
-                let mixed = dry_mono * (1.0 - wet) + clean * wet;
-                l = mixed;
-                r = mixed;
-            } else if self.rnnoise_ready || self.rnnoise_pos > 0 {
-                self.rnnoise_pos = 0;
-                self.rnnoise_read_pos = 0;
-                self.rnnoise_ready = false;
-            }
+                // Neural noise suppression (RNNoise / nnnoiseless, any sample rate)
+                if params.rnnoise_enabled && !params.muted {
+                    let wet = params.rnnoise_amount.clamp(0.0, 1.0);
+                    let dry_mono = 0.5 * (l + r);
+                    let clean = if is_48k {
+                        self.rnnoise_in[self.rnnoise_pos] =
+                            (dry_mono * 32768.0).clamp(-32768.0, 32767.0);
+                        self.rnnoise_pos += 1;
 
-            self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
-            l *= self.smooth_gain;
-            r *= self.smooth_gain;
+                        let c = if self.rnnoise_ready {
+                            let s = self.rnnoise_out[self.rnnoise_read_pos] / 32768.0;
+                            self.rnnoise_read_pos += 1;
+                            if self.rnnoise_read_pos >= DenoiseState::FRAME_SIZE {
+                                self.rnnoise_read_pos = 0;
+                            }
+                            s
+                        } else {
+                            dry_mono
+                        };
 
-            let abs_level = l.abs().max(r.abs());
-            let env_c = if abs_level > self.gate_env { gate_env_att } else { gate_env_rel };
-            self.gate_env += (abs_level - self.gate_env) * env_c;
-
-            if params.gate_enabled && !params.muted {
-                if self.gate_env > gate_open_thresh {
-                    self.gate_open = true;
-                    self.gate_hold_samples = hold_total_samples;
-                } else if self.gate_open && self.gate_env < gate_close_thresh {
-                    if self.gate_hold_samples > 0 {
-                        self.gate_hold_samples -= 1;
+                        if self.rnnoise_pos >= DenoiseState::FRAME_SIZE {
+                            self.rnnoise_pos = 0;
+                            self.denoiser
+                                .process_frame(&mut self.rnnoise_out, &self.rnnoise_in);
+                            self.rnnoise_read_pos = 0;
+                            self.rnnoise_ready = true;
+                        }
+                        c
                     } else {
-                        self.gate_open = false;
+                        self.process_rnnoise_resampled(dry_mono)
+                    };
+
+                    let mixed = dry_mono * (1.0 - wet) + clean * wet;
+                    l = mixed;
+                    r = mixed;
+                } else if self.rnnoise_ready || self.rnnoise_pos > 0 || self.rn_has_prev_in {
+                    self.reset_rnnoise_state();
+                }
+
+                self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
+                l *= self.smooth_gain;
+                r *= self.smooth_gain;
+
+                let abs_level = l.abs().max(r.abs());
+                let env_c = if abs_level > self.gate_env { gate_env_att } else { gate_env_rel };
+                self.gate_env += (abs_level - self.gate_env) * env_c;
+
+                if params.gate_enabled && !params.muted {
+                    if self.gate_env > gate_open_thresh {
+                        self.gate_open = true;
+                        self.gate_hold_samples = hold_total_samples;
+                    } else if self.gate_open && self.gate_env < gate_close_thresh {
+                        if self.gate_hold_samples > 0 {
+                            self.gate_hold_samples -= 1;
+                        } else {
+                            self.gate_open = false;
+                        }
+                    }
+                    let target_g = if self.gate_open { 1.0 } else { 0.02 };
+                    let g_c = if target_g > self.gate_gain { gate_gain_att } else { gate_gain_rel };
+                    self.gate_gain += (target_g - self.gate_gain) * g_c;
+                    l *= self.gate_gain;
+                    r *= self.gate_gain;
+                } else {
+                    self.gate_open = !params.muted;
+                    self.gate_hold_samples = 0;
+                    self.gate_gain = 1.0;
+                }
+
+                // Tone pad + 3-band Console EQ + Sub-body
+                l = self.low_shelf[0].process(l);
+                l = self.presence[0].process(l);
+                l = self.high_shelf[0].process(l);
+                l = self.eq_bass[0].process(l);
+                l = self.eq_mid[0].process(l);
+                l = self.eq_high[0].process(l);
+                l = self.sub_body[0].process(l);
+
+                if params.mono {
+                    r = l;
+                } else {
+                    r = self.low_shelf[1].process(r);
+                    r = self.presence[1].process(r);
+                    r = self.high_shelf[1].process(r);
+                    r = self.eq_bass[1].process(r);
+                    r = self.eq_mid[1].process(r);
+                    r = self.eq_high[1].process(r);
+                    r = self.sub_body[1].process(r);
+                }
+
+                if comp_amt > 0.01 {
+                    let comp_in = l.abs().max(r.abs());
+                    let c_coeff = if comp_in > self.comp_env { comp_att } else { comp_rel };
+                    self.comp_env += (comp_in - self.comp_env) * c_coeff;
+                    let env_db = linear_to_db(self.comp_env);
+                    let mut gr_db = 0.0_f32;
+                    if env_db > comp_thresh_db {
+                        let over = env_db - comp_thresh_db;
+                        gr_db = over - (over / comp_ratio);
+                    }
+                    max_gr_db = max_gr_db.max(gr_db);
+                    let comp_gain = db_to_linear(-gr_db) * comp_makeup;
+                    l *= comp_gain;
+                    r *= comp_gain;
+                }
+
+                if drive > 0.01 {
+                    let k = 1.0 + drive * 7.5;
+                    let norm = k.tanh();
+                    l = (l * k + 0.08 * drive * l * l).tanh() / norm;
+                    r = if params.mono {
+                        l
+                    } else {
+                        (r * k + 0.08 * drive * r * r).tanh() / norm
+                    };
+                }
+
+                if params.radio_mode {
+                    l = self.radio_bp[0].process(l) * 1.45;
+                    r = if params.mono { l } else { self.radio_bp[1].process(r) * 1.45 };
+                }
+
+                // Split-band De-Esser (subtracts only sibilance around 6.2 kHz)
+                if deess > 0.01 {
+                    let sib_l = self.deesser_bp[0].process(l);
+                    let sib_r = if params.mono {
+                        sib_l
+                    } else {
+                        self.deesser_bp[1].process(r)
+                    };
+                    let sib = sib_l.abs().max(sib_r.abs());
+                    let c = if sib > self.deesser_env { deesser_att } else { deesser_rel };
+                    self.deesser_env += (sib - self.deesser_env) * c;
+                    let thresh = 0.055 - deess * 0.04;
+                    if self.deesser_env > thresh {
+                        let excess = (self.deesser_env - thresh) / thresh.max(0.01);
+                        let duck = 1.0 / (1.0 + excess * deess * 2.8);
+                        let cut = (1.0 - duck).clamp(0.0, 0.88);
+                        l -= sib_l * cut;
+                        r -= sib_r * cut;
                     }
                 }
-                let target_g = if self.gate_open { 1.0 } else { 0.02 };
-                let g_c = if target_g > self.gate_gain { gate_gain_att } else { gate_gain_rel };
-                self.gate_gain += (target_g - self.gate_gain) * g_c;
-                l *= self.gate_gain;
-                r *= self.gate_gain;
-            } else {
-                self.gate_open = !params.muted;
-                self.gate_hold_samples = 0;
-                self.gate_gain = 1.0;
-            }
 
-            // Tone pad + 3-band Console EQ + Sub-body
-            l = self.low_shelf[0].process(l);
-            l = self.presence[0].process(l);
-            l = self.high_shelf[0].process(l);
-            l = self.eq_bass[0].process(l);
-            l = self.eq_mid[0].process(l);
-            l = self.eq_high[0].process(l);
-            l = self.sub_body[0].process(l);
-
-            if params.mono {
-                r = l;
-            } else {
-                r = self.low_shelf[1].process(r);
-                r = self.presence[1].process(r);
-                r = self.high_shelf[1].process(r);
-                r = self.eq_bass[1].process(r);
-                r = self.eq_mid[1].process(r);
-                r = self.eq_high[1].process(r);
-                r = self.sub_body[1].process(r);
-            }
-
-            if comp_amt > 0.01 {
-                let comp_in = l.abs().max(r.abs());
-                let c_coeff = if comp_in > self.comp_env { comp_att } else { comp_rel };
-                self.comp_env += (comp_in - self.comp_env) * c_coeff;
-                let env_db = linear_to_db(self.comp_env);
-                let mut gr_db = 0.0_f32;
-                if env_db > comp_thresh_db {
-                    let over = env_db - comp_thresh_db;
-                    gr_db = over - (over / comp_ratio);
+                // Real-time Pitch Shifter (-6 to +6 semitones)
+                if params.pitch_semitones.abs() > 0.05 {
+                    let mono_p = 0.5 * (l + r);
+                    let shifted = self.pitch_shifter.process(mono_p, params.pitch_semitones);
+                    l = shifted;
+                    r = shifted;
                 }
-                max_gr_db = max_gr_db.max(gr_db);
-                let comp_gain = db_to_linear(-gr_db) * comp_makeup;
-                l *= comp_gain;
-                r *= comp_gain;
-            }
 
-            if drive > 0.01 {
-                let k = 1.0 + drive * 7.5;
-                let norm = k.tanh();
-                l = (l * k + 0.08 * drive * l * l).tanh() / norm;
-                r = if params.mono {
-                    l
-                } else {
-                    (r * k + 0.08 * drive * r * r).tanh() / norm
-                };
-            }
-
-            if params.radio_mode {
-                l = self.radio_bp[0].process(l) * 1.45;
-                r = if params.mono { l } else { self.radio_bp[1].process(r) * 1.45 };
-            }
-
-            // De-Esser (tames harsh sibilance around 6.2 kHz)
-            let deess = params.deesser_amount.clamp(0.0, 1.0);
-            if deess > 0.01 {
-                let mid = 0.5 * (l + r);
-                let sib = self.deesser_bp.process(mid).abs();
-                let att = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
-                let rel = 1.0 - (-1.0 / (0.045 * self.sample_rate)).exp();
-                let c = if sib > self.deesser_env { att } else { rel };
-                self.deesser_env += (sib - self.deesser_env) * c;
-                let thresh = 0.06 - deess * 0.04;
-                if self.deesser_env > thresh {
-                    let excess = (self.deesser_env - thresh) / thresh.max(0.01);
-                    let duck = 1.0 / (1.0 + excess * deess * 2.5);
-                    l *= duck;
-                    r *= duck;
+                // Compact Studio Room Reverb (0 to 100%)
+                let rev = params.reverb_amount.clamp(0.0, 1.0);
+                if rev > 0.01 {
+                    let wet_sig = self.reverb.process(0.5 * (l + r));
+                    let mix = rev * 0.55;
+                    l = l * (1.0 - mix * 0.4) + wet_sig * mix;
+                    r = r * (1.0 - mix * 0.4) + wet_sig * mix;
                 }
-            }
-
-            // Real-time Pitch Shifter (-6 to +6 semitones)
-            if params.pitch_semitones.abs() > 0.05 {
-                let mono_p = 0.5 * (l + r);
-                let shifted = self.pitch_shifter.process(mono_p, params.pitch_semitones);
-                l = shifted;
-                r = shifted;
-            }
-
-            // Compact Studio Room Reverb (0 to 100%)
-            let rev = params.reverb_amount.clamp(0.0, 1.0);
-            if rev > 0.01 {
-                let wet_sig = self.reverb.process(0.5 * (l + r));
-                let mix = rev * 0.55;
-                l = l * (1.0 - mix * 0.4) + wet_sig * mix;
-                r = r * (1.0 - mix * 0.4) + wet_sig * mix;
             }
 
             if params.limiter_enabled {
-                let ceiling = 0.944_f32;
+                // C1-continuous soft-knee limiter (-1.0 dBFS knee, -0.2 dBFS ceiling)
+                let ceiling = 0.89125_f32;
+                let max_ceil = 0.97724_f32;
+                let headroom = max_ceil - ceiling;
                 if l.abs() > ceiling {
-                    l = l.signum()
-                        * (ceiling + (1.0 - ceiling) * ((l.abs() - ceiling) / 2.0).tanh())
-                            .min(0.96);
+                    l = l.signum() * (ceiling + headroom * ((l.abs() - ceiling) / headroom).tanh());
                 }
                 if r.abs() > ceiling {
-                    r = r.signum()
-                        * (ceiling + (1.0 - ceiling) * ((r.abs() - ceiling) / 2.0).tanh())
-                            .min(0.96);
+                    r = r.signum() * (ceiling + headroom * ((r.abs() - ceiling) / headroom).tanh());
                 }
             }
 
@@ -810,7 +956,7 @@ impl VoiceProcessor {
             samples[idx + 1] = r;
 
             let post_abs = l.abs().max(r.abs());
-            if (!params.limiter_enabled && post_abs > 0.89) || post_abs >= 0.958 {
+            if !params.limiter_enabled && post_abs > 0.985 {
                 clipped = true;
             }
             out_peak = out_peak.max(post_abs);
@@ -865,8 +1011,161 @@ mod tests {
         };
         let mut buf = vec![0.5_f32; 4096];
         let m = proc.process_stereo_block(&mut buf, &params);
-        assert!(m.output_peak <= 0.96, "Limiter exceeded ceiling: {}", m.output_peak);
-        assert!(m.clipped, "Expected pre-limiter clip indicator to trigger");
+        assert!(m.output_peak <= 0.978, "Limiter exceeded ceiling: {}", m.output_peak);
+        assert!(!m.clipped, "Soft limiter should prevent post-limiter clipping on non-clipping input");
+    }
+
+    #[test]
+    fn rnnoise_works_at_44100_hz_and_96000_hz() {
+        for sr in [44100.0_f32, 96000.0_f32] {
+            let mut proc = VoiceProcessor::new(sr);
+            let params = DspParams {
+                muted: false,
+                mono: true,
+                low_cut: false,
+                gain_db: 0.0,
+                gate_enabled: false,
+                rnnoise_enabled: true,
+                rnnoise_amount: 1.0,
+                comp_amount: 0.0,
+                drive_amount: 0.0,
+                bass_body: 0.0,
+                tone_x: 0.0,
+                tone_y: 0.0,
+                eq_bass_db: 0.0,
+                eq_mid_db: 0.0,
+                eq_high_db: 0.0,
+                limiter_enabled: true,
+                ..Default::default()
+            };
+
+            let frames = (sr * 0.08) as usize;
+            let mut buf = vec![0.0_f32; frames * 2];
+            for i in 0..frames {
+                let n = (((i * 1103515245_usize + 12345) & 0x7fff) as f32 / 32768.0 - 0.5) * 0.03;
+                buf[i * 2] = n;
+                buf[i * 2 + 1] = n;
+            }
+            let _ = proc.process_stereo_block(&mut buf, &params);
+            let mut buf2 = buf.clone();
+            let m = proc.process_stereo_block(&mut buf2, &params);
+            assert!(m.output_rms.is_finite(), "Non-finite output at {sr} Hz");
+            assert!(buf2.iter().all(|v| v.is_finite()), "NaN/Inf in buffer at {sr} Hz");
+            assert!(
+                m.output_rms < m.input_rms,
+                "Expected RNNoise at {sr} Hz to attenuate hiss: in={}, out={}",
+                m.input_rms,
+                m.output_rms
+            );
+        }
+    }
+
+    #[test]
+    fn split_band_deesser_preserves_low_voice_fundamental() {
+        let make_dual = |amp_200: f32, amp_6200: f32| -> Vec<f32> {
+            let frames = 4096;
+            let mut v = vec![0.0_f32; frames * 2];
+            for i in 0..frames {
+                let t = i as f32 / 48000.0;
+                let s = (2.0 * PI * 200.0 * t).sin() * amp_200
+                    + (2.0 * PI * 6200.0 * t).sin() * amp_6200;
+                v[i * 2] = s;
+                v[i * 2 + 1] = s;
+            }
+            v
+        };
+
+        let base = DspParams {
+            muted: false,
+            mono: true,
+            low_cut: false,
+            gain_db: 0.0,
+            gate_enabled: false,
+            comp_amount: 0.0,
+            drive_amount: 0.0,
+            bass_body: 0.0,
+            tone_x: 0.0,
+            tone_y: 0.0,
+            eq_bass_db: 0.0,
+            eq_mid_db: 0.0,
+            eq_high_db: 0.0,
+            limiter_enabled: false,
+            rnnoise_enabled: false,
+            deesser_amount: 0.0,
+            ..Default::default()
+        };
+
+        // Measure 200 Hz fundamental with heavy 6.2 kHz sibilance present
+        let mut p_off = VoiceProcessor::new(48000.0);
+        let mut b_off = make_dual(0.18, 0.35);
+        let m_off = p_off.process_stereo_block(&mut b_off, &base);
+
+        let mut p_on = VoiceProcessor::new(48000.0);
+        let mut on_params = base.clone();
+        on_params.deesser_amount = 1.0;
+        let mut b_on = make_dual(0.18, 0.35);
+        let m_on = p_on.process_stereo_block(&mut b_on, &on_params);
+
+        // Total RMS must drop because sibilance is reduced
+        assert!(
+            m_on.output_rms < m_off.output_rms * 0.85,
+            "Split-band De-Esser failed to attenuate 6.2kHz: off={}, on={}",
+            m_off.output_rms,
+            m_on.output_rms
+        );
+
+        // Compute 200 Hz energy via DFT correlation on second half of block
+        let low_mag = |buf: &[f32]| -> f32 {
+            let mut re = 0.0_f32;
+            let mut im = 0.0_f32;
+            let start = 2048;
+            let count = 2048;
+            for i in start..(start + count) {
+                let x = buf[i * 2];
+                let ang = 2.0 * PI * 200.0 * (i as f32) / 48000.0;
+                re += x * ang.cos();
+                im += x * ang.sin();
+            }
+            (re * re + im * im).sqrt() / count as f32
+        };
+        let low_off = low_mag(&b_off);
+        let low_on = low_mag(&b_on);
+        assert!(
+            low_on > low_off * 0.90,
+            "Split-band De-Esser overly ducked 200Hz voice fundamental: off={low_off}, on={low_on}"
+        );
+    }
+
+    #[test]
+    fn bypass_effects_skips_eq_and_lab_cleanly() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let params = DspParams {
+            muted: false,
+            mono: true,
+            low_cut: false,
+            gain_db: 0.0,
+            gate_enabled: true,
+            gate_threshold_db: -20.0,
+            eq_bass_db: 18.0,
+            radio_mode: true,
+            reverb_amount: 1.0,
+            limiter_enabled: false,
+            bypass_effects: true,
+            ..Default::default()
+        };
+        let mut buf = vec![0.0_f32; 2048];
+        for i in 0..1024 {
+            let s = (2.0 * PI * 220.0 * (i as f32) / 48000.0).sin() * 0.05;
+            buf[i * 2] = s;
+            buf[i * 2 + 1] = s;
+        }
+        let m = proc.process_stereo_block(&mut buf, &params);
+        assert!(
+            (m.output_rms - m.input_rms).abs() < 0.006,
+            "Expected bypass to preserve unity level: in={}, out={}",
+            m.input_rms,
+            m.output_rms
+        );
     }
 
     #[test]
@@ -898,6 +1197,7 @@ mod tests {
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
+            bypass_effects: false,
         };
         let mut quiet_warmup = vec![0.001_f32; 32768];
         proc.process_stereo_block(&mut quiet_warmup, &params);
@@ -979,6 +1279,7 @@ mod tests {
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
+            bypass_effects: false,
         };
 
         // 1. Verify 3-band EQ Bass (+12 dB at 100 Hz) measurably boosts bass
@@ -1042,6 +1343,7 @@ mod tests {
             bus_b_enabled: true,
             bus_a_gain_db: 0.0,
             bus_b_gain_db: 0.0,
+            bypass_effects: false,
         };
 
         let mut fast = VoiceProcessor::new(48000.0);

@@ -742,23 +742,27 @@ body {
 }
 
 .col-right {
-  gap: 15px;
+  gap: 13px;
 }
 
 /* Keep Compacto (984x600) crisp with zero clipping */
 @media (max-height: 625px) {
   .col {
-    padding: 14px 20px 16px;
+    padding: 12px 20px 14px;
   }
   .col-left {
-    gap: 10px;
+    gap: 9px;
   }
   .col-center {
-    padding: 11px 22px 13px;
-    gap: 11px;
+    padding: 10px 22px 12px;
+    gap: 10px;
   }
   .col-right {
-    gap: 11px;
+    gap: 9px;
+  }
+  .voice-check-row .compact-tool-btn {
+    padding: 6px 8px;
+    font-size: 0.78rem;
   }
 }
 
@@ -1091,6 +1095,10 @@ body {
 
 .tab-pane.active {
   display: flex;
+}
+
+.tab-pane[hidden] {
+  display: none;
 }
 
 @keyframes paneFade {
@@ -2762,23 +2770,342 @@ body.guide-active [data-guide-title]:hover {
 
 .rnnoise-slider {
   flex: 1;
-  accent-color: var(--accent);
-  height: 4px;
+}
+
+/* v1.1.0: Brand-consistent native range slider (Modern Web Guidance) */
+input[type='range'].brand-slider {
+  --slider-track-size: 5px;
+  --slider-thumb-size: 14px;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: var(--track);
+  --slider-fill-color: var(--accent);
+  --slider-thumb-color: var(--surface);
+  --attr-min: 0;
+  --attr-max: 100;
+  --control-value: 100;
+  --slider-progress: calc(
+    (var(--control-value) - var(--attr-min)) /
+    (var(--attr-max) - var(--attr-min)) * 100%
+  );
+
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: pointer;
 }
 
-.rnnoise-sr-warn {
-  font-size: 0.71rem;
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  border-radius: 6px;
-  padding: 3px 7px;
-  margin-bottom: 4px;
+input[type='range'].brand-slider::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
 }
 
-:root[data-theme='dark'] .rnnoise-sr-warn {
-  color: #fbbf24;
+input[type='range'].brand-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: var(--shadow-sm);
+  transition: transform 100ms ease;
+}
+
+input[type='range'].brand-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+
+input[type='range'].brand-slider::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+input[type='range'].brand-slider::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+input[type='range'].brand-slider::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+}
+
+input[type='range'].brand-slider:focus-visible {
+  outline: 2px solid var(--slider-fill-color);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Compact tools: Auto-ajustar, Probar 5 s, Original A/B */
+.mini-action-btn {
+  background: var(--control-bg);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.mini-action-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.mini-action-btn.busy {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+}
+
+.mini-action-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.voice-check-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.compact-tool-btn {
+  padding: 7px 8px;
+  font-size: 0.79rem;
+  gap: 6px;
+}
+
+.compact-tool-btn.recording {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.compact-tool-btn.recording .btn-led {
+  background: var(--danger);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 25%, transparent);
+}
+
+.compact-tool-btn.playing {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.compact-tool-btn.playing .btn-led {
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 0 3px var(--accent-halo);
+}
+
+#btn-ab-bypass[aria-pressed='true'] {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+#btn-ab-bypass[aria-pressed='true'] .btn-led {
+  background: var(--amber);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--amber) 28%, transparent);
+}
+
+/* Keyboard focus ring for custom rotary knobs, faders and tone pad */
+.rotary:focus-visible,
+.v-fader:focus-visible,
+.tone-pad:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+
+/* v1.1.0: System Audio Mixer tab */
+.mixer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mixer-dev-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+}
+
+.mixer-master-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 9px 12px;
+  flex-shrink: 0;
+}
+
+.mixer-sessions-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-right: 3px;
+}
+
+.mixer-app-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  transition: border-color 140ms ease, opacity 140ms ease;
+}
+
+.mixer-app-card.muted {
+  opacity: 0.62;
+}
+
+.mixer-app-card:hover {
+  border-color: var(--border-strong);
+}
+
+.mixer-mute-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--control-bg);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 0.86rem;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.mixer-mute-btn:hover {
+  border-color: var(--accent);
+}
+
+.mixer-mute-btn[aria-pressed='true'] {
+  background: color-mix(in oklab, var(--danger) 14%, var(--control-bg));
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.mixer-chan-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mixer-chan-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mixer-chan-top strong {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mixer-cat-pill {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.mixer-exe-lbl {
+  font-size: 0.69rem;
+  color: var(--text-soft);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mixer-slider-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mixer-peak-track {
+  position: relative;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.mixer-peak-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 70ms linear;
+}
+
+.mixer-pct {
+  width: 40px;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.mixer-empty {
+  padding: 28px 16px;
+  text-align: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
 
 .sv-rule-prio {

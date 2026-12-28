@@ -41,3 +41,19 @@ jobs:
           releaseBody: 'Versión oficial de Kora Mic para Windows 10/11 (x64).'
           releaseDraft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+      - name: Upload portable ZIP for built-in updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $exe = "src-tauri/target/release/koramic.exe"
+          if (Test-Path $exe) {
+            $tmpDir = "portable-pkg"
+            New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+            Copy-Item $exe "$tmpDir/KoraMic.exe" -Force
+            $zipName = "KoraMic-${{ github.ref_name }}-win-x64-portable.zip"
+            Compress-Archive -Path "$tmpDir/KoraMic.exe" -DestinationPath $zipName -Force
+            gh release upload "${{ github.ref_name }}" $zipName --clobber
+            Remove-Item $tmpDir -Recurse -Force
+          }

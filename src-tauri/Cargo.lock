@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "koramic"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "cpal",
  "directories",
@@ -2160,6 +2160,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
+ "windows 0.54.0",
 ]
 
 [[package]]

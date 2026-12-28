@@ -10,13 +10,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use audio::dsp::{AtomicDspParams, DspParams};
-use audio::engine::{list_devices, AudioEngine, DeviceList, MeterSnapshot};
+use audio::engine::{list_devices, AudioEngine, CalibrationResult, DeviceList, MeterSnapshot};
+use audio::mixer::{self, MixerSnapshot};
 use settings::{
     apply_smart_device_defaults, builtin_presets, config_dir, load_saved_settings_fast,
     save_settings, window_size_dims, AppSettings, AutoProfileRule, PresetDef,
@@ -153,6 +154,80 @@ fn sync_tray_checks(state: &AppState) {
     if let Some(item) = state.tray_mon_item.lock().as_ref() {
         let _ = item.set_checked(s.monitor_enabled);
     }
+    if let Some(tray) = state.tray_icon.lock().as_ref() {
+        let profile_label = s
+            .profiles
+            .iter()
+            .find(|p| p.id == s.active_preset)
+            .map(|p| p.name.as_str())
+            .unwrap_or("Personalizado");
+        let tip = if s.dsp.muted {
+            "Kora Mic — Micrófono silenciado".to_string()
+        } else if s.monitor_enabled {
+            format!("Kora Mic — {profile_label} · Escuchándote")
+        } else {
+            format!("Kora Mic — Perfil: {profile_label}")
+        };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
+fn rebuild_tray_menu(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let s = state.settings.lock().clone();
+    let Ok(open_item) = MenuItem::with_id(app, "open", "Abrir Kora Mic", true, None::<&str>) else {
+        return;
+    };
+    let Ok(mute_item) = CheckMenuItem::with_id(
+        app,
+        "toggle_mute",
+        "Silenciar micrófono",
+        true,
+        s.dsp.muted,
+        None::<&str>,
+    ) else {
+        return;
+    };
+    let Ok(mon_item) = CheckMenuItem::with_id(
+        app,
+        "toggle_monitor",
+        "Oír en A (Auriculares)",
+        true,
+        s.monitor_enabled,
+        None::<&str>,
+    ) else {
+        return;
+    };
+
+    let Ok(prof_sub) = Submenu::new(app, "Perfiles de voz", true) else {
+        return;
+    };
+    for p in &s.profiles {
+        let id = format!("profile:{}", p.id);
+        if let Ok(item) =
+            CheckMenuItem::with_id(app, id, &p.name, true, s.active_preset == p.id, None::<&str>)
+        {
+            let _ = prof_sub.append(&item);
+        }
+    }
+
+    let Ok(sep) = PredefinedMenuItem::separator(app) else {
+        return;
+    };
+    let Ok(quit_item) =
+        MenuItem::with_id(app, "quit", "Salir por completo", true, None::<&str>)
+    else {
+        return;
+    };
+
+    if let Ok(menu) = Menu::with_items(app, &[&open_item, &mute_item, &mon_item, &prof_sub, &sep, &quit_item]) {
+        if let Some(tray) = state.tray_icon.lock().as_ref() {
+            let _ = tray.set_menu(Some(menu));
+        }
+        *state.tray_mute_item.lock() = Some(mute_item);
+        *state.tray_mon_item.lock() = Some(mon_item);
+    }
+    sync_tray_checks(&state);
 }
 
 #[tauri::command]
@@ -266,7 +341,11 @@ fn update_preferences(
 }
 
 #[tauri::command]
-fn apply_preset(state: tauri::State<'_, AppState>, preset_id: String) -> Result<DspParams, String> {
+fn apply_preset(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    preset_id: String,
+) -> Result<DspParams, String> {
     let mut s = state.settings.lock();
     let found = s
         .profiles
@@ -285,11 +364,14 @@ fn apply_preset(state: tauri::State<'_, AppState>, preset_id: String) -> Result<
     s.dsp = new_dsp.clone();
     s.active_preset = preset_id;
     save_settings(&s)?;
+    drop(s);
+    rebuild_tray_menu(&app);
     Ok(new_dsp)
 }
 
 #[tauri::command]
 fn create_profile(
+    app: AppHandle,
     state: tauri::State<'_, AppState>,
     name: String,
 ) -> Result<ProfilesUpdatePayload, String> {
@@ -312,14 +394,18 @@ fn create_profile(
     s.profiles.push(new_profile);
     s.active_preset = id.clone();
     save_settings(&s)?;
-    Ok(ProfilesUpdatePayload {
+    let payload = ProfilesUpdatePayload {
         profiles: s.profiles.clone(),
         active_preset: id,
-    })
+    };
+    drop(s);
+    rebuild_tray_menu(&app);
+    Ok(payload)
 }
 
 #[tauri::command]
 fn delete_profile(
+    app: AppHandle,
     state: tauri::State<'_, AppState>,
     preset_id: String,
 ) -> Result<ProfilesUpdatePayload, String> {
@@ -336,24 +422,31 @@ fn delete_profile(
         s.active_preset = "custom".to_string();
     }
     save_settings(&s)?;
-    Ok(ProfilesUpdatePayload {
+    let payload = ProfilesUpdatePayload {
         profiles: s.profiles.clone(),
         active_preset: s.active_preset.clone(),
-    })
+    };
+    drop(s);
+    rebuild_tray_menu(&app);
+    Ok(payload)
 }
 
 #[tauri::command]
 fn reset_default_profiles(
+    app: AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<ProfilesUpdatePayload, String> {
     let mut s = state.settings.lock();
     s.profiles = builtin_presets();
     s.active_preset = "my-voice".to_string();
     save_settings(&s)?;
-    Ok(ProfilesUpdatePayload {
+    let payload = ProfilesUpdatePayload {
         profiles: s.profiles.clone(),
         active_preset: s.active_preset.clone(),
-    })
+    };
+    drop(s);
+    rebuild_tray_menu(&app);
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -377,6 +470,7 @@ fn export_profile_json(state: tauri::State<'_, AppState>) -> Result<String, Stri
 
 #[tauri::command]
 fn import_profile_json(
+    app: AppHandle,
     state: tauri::State<'_, AppState>,
     raw_json: String,
 ) -> Result<ProfilesUpdatePayload, String> {
@@ -405,10 +499,13 @@ fn import_profile_json(
     s.profiles.push(parsed);
     save_settings(&s)?;
 
-    Ok(ProfilesUpdatePayload {
+    let payload = ProfilesUpdatePayload {
         profiles: s.profiles.clone(),
         active_preset: s.active_preset.clone(),
-    })
+    };
+    drop(s);
+    rebuild_tray_menu(&app);
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -542,6 +639,7 @@ fn cycle_profile_shared(app: &AppHandle) {
         let _ = save_settings(&s);
         (next_prof.name, s.clone())
     };
+    rebuild_tray_menu(app);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.emit("settings-sync", snapshot);
         let _ = win.emit(
@@ -574,6 +672,7 @@ fn apply_profile_shared(app: &AppHandle, profile_id: &str, subtitle: &str) {
         }
     };
     if let Some((pname, snapshot)) = applied {
+        rebuild_tray_menu(app);
         if let Some(win) = app.get_webview_window("main") {
             let _ = win.emit("settings-sync", snapshot);
             let _ = win.emit(
@@ -664,34 +763,8 @@ fn register_configured_shortcuts(app: &AppHandle) -> Result<(), String> {
     }
 }
 
-fn list_running_processes_lower() -> String {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let out = std::process::Command::new("tasklist")
-            .args(["/FO", "CSV", "/NH"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        if let Ok(o) = out {
-            return String::from_utf8_lossy(&o.stdout).to_lowercase();
-        }
-    }
-    String::new()
-}
-
 fn running_process_set() -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    for line in list_running_processes_lower().lines() {
-        let trimmed = line.trim();
-        if let Some(first) = trimmed.split(',').next() {
-            let exe = first.trim_matches('"').trim();
-            if !exe.is_empty() {
-                set.insert(exe.to_string());
-            }
-        }
-    }
-    set
+    mixer::running_processes_map().into_values().collect()
 }
 
 #[tauri::command]
@@ -860,6 +933,115 @@ fn open_windows_sound_panel() -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn open_windows_app_routing() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:apps-volume"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el ruteo de Windows: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_effects_bypass(state: tauri::State<'_, AppState>, bypass: bool) {
+    state.engine.params.bypass_effects.store(bypass, Ordering::Relaxed);
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CalibrateVoiceResponse {
+    result: CalibrationResult,
+    dsp: DspParams,
+}
+
+#[tauri::command]
+async fn calibrate_voice(app: AppHandle) -> Result<CalibrateVoiceResponse, String> {
+    app.state::<AppState>().engine.start_calibration();
+    let app_clone = app.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(3800));
+        let state = app_clone.state::<AppState>();
+        state.engine.finish_calibration()
+    })
+    .await
+    .map_err(|e| format!("Error interno al calibrar: {e}"))??;
+
+    let state = app.state::<AppState>();
+    let updated_dsp = {
+        let mut s = state.settings.lock();
+        s.dsp.gain_db = res.gain_db;
+        s.dsp.gate_threshold_db = res.gate_threshold_db;
+        s.dsp.gate_enabled = true;
+        s.active_preset = "custom".to_string();
+        state.engine.params.update(&s.dsp);
+        let _ = save_settings(&s);
+        s.dsp.clone()
+    };
+    rebuild_tray_menu(&app);
+    Ok(CalibrateVoiceResponse {
+        result: res,
+        dsp: updated_dsp,
+    })
+}
+
+#[tauri::command]
+fn start_voice_test(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let (mon_dev, mon_on) = {
+        let s = state.settings.lock();
+        (s.monitor_output_device.clone(), s.monitor_enabled)
+    };
+    state.engine.start_voice_test(Some(&mon_dev), mon_on)
+}
+
+#[tauri::command]
+fn stop_voice_test(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mon_dev = state.settings.lock().monitor_output_device.clone();
+    state.engine.stop_voice_test(Some(&mon_dev))
+}
+
+#[tauri::command]
+fn get_system_mixer(device_name: Option<String>) -> Result<MixerSnapshot, String> {
+    mixer::get_mixer_snapshot(device_name.as_deref())
+}
+
+#[tauri::command]
+fn set_app_session_volume(
+    device_name: Option<String>,
+    session_id: String,
+    volume: f32,
+) -> Result<(), String> {
+    mixer::set_session_volume(device_name.as_deref(), &session_id, volume)
+}
+
+#[tauri::command]
+fn set_app_session_mute(
+    device_name: Option<String>,
+    session_id: String,
+    muted: bool,
+) -> Result<(), String> {
+    mixer::set_session_mute(device_name.as_deref(), &session_id, muted)
+}
+
+#[tauri::command]
+fn set_master_output_volume(
+    device_name: Option<String>,
+    volume: Option<f32>,
+    muted: Option<bool>,
+) -> Result<(), String> {
+    mixer::set_master_volume(device_name.as_deref(), volume, muted)
+}
+
+#[tauri::command]
+fn reset_mixer_volumes(device_name: Option<String>) -> Result<MixerSnapshot, String> {
+    mixer::reset_all_sessions(device_name.as_deref())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let (initial_settings, had_saved_file) = load_saved_settings_fast();
@@ -914,6 +1096,16 @@ pub fn run() {
             window_minimize,
             quit_app,
             open_windows_sound_panel,
+            open_windows_app_routing,
+            set_effects_bypass,
+            calibrate_voice,
+            start_voice_test,
+            stop_voice_test,
+            get_system_mixer,
+            set_app_session_volume,
+            set_app_session_mute,
+            set_master_output_volume,
+            reset_mixer_volumes,
             check_for_updates,
             install_update,
         ])
@@ -979,6 +1171,10 @@ pub fn run() {
                             state.engine.stop();
                             app.exit(0);
                         }
+                        other if other.starts_with("profile:") => {
+                            let pid = &other["profile:".len()..];
+                            apply_profile_shared(app, pid, "Cambiado desde la bandeja");
+                        }
                         _ => {}
                     }
                 })
@@ -1007,6 +1203,7 @@ pub fn run() {
                 *state.tray_mute_item.lock() = Some(mute_item);
                 *state.tray_mon_item.lock() = Some(mon_item);
             }
+            rebuild_tray_menu(&handle);
 
             // Sync initial main window size & native background color to saved preferences
             if let Some(main_win) = handle.get_webview_window("main") {
@@ -1158,6 +1355,56 @@ pub fn run() {
                                     );
                                 }
                             }
+                        }
+                    }
+                }
+            });
+
+            // Lightweight USB reconnect & voice-test cleanup watchdog (1.5s interval)
+            let wd_app = handle.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(1500));
+                if wd_app.state::<AppState>().is_quitting.load(Ordering::SeqCst) {
+                    break;
+                }
+                let state = wd_app.state::<AppState>();
+                let (in_dev, main_dev, mon_dev, mon_on) = {
+                    let s = state.settings.lock();
+                    (
+                        s.input_device.clone(),
+                        s.main_output_device.clone(),
+                        s.monitor_output_device.clone(),
+                        s.monitor_enabled,
+                    )
+                };
+                state.engine.poll_voice_test_cleanup(Some(&mon_dev));
+
+                if state.engine.has_stream_error() {
+                    let devs = list_devices();
+                    *state.devices_cache.lock() = devs.clone();
+                    if let Ok(status_message) = state.engine.start_routing(
+                        Some(&in_dev),
+                        Some(&main_dev),
+                        Some(&mon_dev),
+                        mon_on,
+                    ) {
+                        let cfg = state.settings.lock().clone();
+                        if let Some(win) = wd_app.get_webview_window("main") {
+                            let _ = win.emit(
+                                "devices-ready",
+                                DevicesReadyPayload {
+                                    devices: devs,
+                                    settings: cfg,
+                                    status_message,
+                                },
+                            );
+                            let _ = win.emit(
+                                "hotkey-toast",
+                                HotkeyToastPayload {
+                                    title: "Dispositivo reconectado".to_string(),
+                                    subtitle: "El motor de audio volvió a iniciarse".to_string(),
+                                },
+                            );
                         }
                     }
                 }
