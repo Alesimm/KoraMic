@@ -2,6 +2,36 @@
 
 Todos los cambios relevantes de **Kora Mic** se documentan aquí siguiendo [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y versionado semántico.
 
+## [1.2.0] — 2026-12-30
+
+### Añadido
+- Las actualizaciones se comprueban con la huella SHA-256 publicada antes de instalarse; una descarga alterada se descarta.
+- Política de seguridad de contenido en la interfaz: solo se ejecuta código propio.
+- Revisión automática del código (`clippy`) en cada cambio.
+
+### Corregido
+- **Icono de bandeja:** rediseñado en estilo linograbado con márgenes equilibrados y empaquetado multisize (`16–256 px`); ahora se carga al tamaño exacto de la barra de Windows (`SM_CXSMICON`) para verse nítido en cualquier DPI.
+- **Mezclador:** todas las aplicaciones aparecían agrupadas como *Sonidos del sistema*; ahora cada una tiene su canal.
+- **Silenciar** corta también las colas de *Reverb* y *Pitch*, que antes seguían sonando y podían reaparecer al reactivar el micrófono.
+- **Supresión IA** con intensidad menor al 100 %: la señal original se alinea con la procesada (se elimina una coloración de la voz por 20 ms de desfase).
+- Chasquidos al mover *EQ*, *Tono*, *Reverb*, volúmenes de bus o al conmutar *Radio*, *Corte grave*, *Supresión IA* y *Original A/B*: ahora todo cambia con un fundido breve.
+- *Calidez* ya no sube el volumen de golpe al activarse.
+- Los arcos de color de las perillas no llegaban a dibujarse.
+- *Restaurar base* ya no borra tus perfiles propios y aplica de verdad el sonido de *Mi voz*.
+- Importar un perfil ya no cambia el silencio ni los volúmenes de los buses.
+- Reconexión de audio: sigue reintentando tras un fallo, cubre los auriculares y vuelve a tu dispositivo cuando lo conectas de nuevo.
+- Los avisos ya se ven dentro de *Configuración* y la barra del *Modo Guía* no tapa controles.
+- Ajustes guardados de forma atómica; un archivo dañado se conserva como `settings.corrupto.json`.
+- Actualizador: solo acepta direcciones oficiales y funciona con rutas con acentos o corchetes.
+- Un dispositivo desconectado ya no deja el selector vacío ni se guarda como tal.
+- Menú de bandeja sincronizado con el perfil activo y sin riesgo de bloqueo al cambiarlo en segundo plano.
+
+### Cambiado
+- Contraste de texto mejorado en Claro y Oscuro, foco visible, etiquetas para lector de pantalla y respeto a *reducir movimiento*.
+- El botón `HPF` pasa a llamarse **Corte grave**; textos sin jerga técnica.
+- Borrar un perfil pide confirmación y los atajos repetidos se avisan.
+- El *Mezclador* recuerda el dispositivo elegido y consume menos.
+
 ## [1.1.0] — 2026-12-28
 
 ### Añadido

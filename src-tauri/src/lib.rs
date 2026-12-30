@@ -23,7 +23,86 @@ use settings::{
     save_settings, window_size_dims, AppSettings, AutoProfileRule, PresetDef,
 };
 
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
+const TRAY_ICON_ICO: &[u8] = include_bytes!("../icons/tray.ico");
+
+fn tray_icon_target_size() -> u32 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSMICON, SM_CYSMICON,
+        };
+        let w = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(0) as u32;
+        let h = unsafe { GetSystemMetrics(SM_CYSMICON) }.max(0) as u32;
+        let size = w.max(h);
+        if size > 0 {
+            return size.clamp(16, 256);
+        }
+    }
+    32
+}
+
+/// Picks the best embedded frame bytes from a `.ico` buffer for `target` px:
+/// prefers the smallest frame with size >= `target`, falling back to the largest.
+fn pick_ico_frame(ico: &[u8], target: u32) -> Option<&[u8]> {
+    if ico.len() < 6 {
+        return None;
+    }
+    let reserved = u16::from_le_bytes([ico[0], ico[1]]);
+    let ico_type = u16::from_le_bytes([ico[2], ico[3]]);
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    if reserved != 0 || ico_type != 1 || count == 0 {
+        return None;
+    }
+    let dir_end = 6usize.checked_add(count.checked_mul(16)?)?;
+    if ico.len() < dir_end {
+        return None;
+    }
+
+    let mut best_fit: Option<(u32, &[u8])> = None;
+    let mut largest: Option<(u32, &[u8])> = None;
+
+    for i in 0..count {
+        let base = 6 + i * 16;
+        let w = match ico[base] {
+            0 => 256u32,
+            v => v as u32,
+        };
+        let h = match ico[base + 1] {
+            0 => 256u32,
+            v => v as u32,
+        };
+        let dim = w.max(h);
+        let len = u32::from_le_bytes([ico[base + 8], ico[base + 9], ico[base + 10], ico[base + 11]])
+            as usize;
+        let off = u32::from_le_bytes([
+            ico[base + 12],
+            ico[base + 13],
+            ico[base + 14],
+            ico[base + 15],
+        ]) as usize;
+        let end = off.checked_add(len)?;
+        if end > ico.len() || len == 0 {
+            continue;
+        }
+        let slice = &ico[off..end];
+        if dim >= target && best_fit.is_none_or(|(best_dim, _)| dim < best_dim) {
+            best_fit = Some((dim, slice));
+        }
+        if largest.is_none_or(|(max_dim, _)| dim > max_dim) {
+            largest = Some((dim, slice));
+        }
+    }
+
+    best_fit.or(largest).map(|(_, bytes)| bytes)
+}
+
+fn load_tray_icon() -> Option<Image<'static>> {
+    let target = tray_icon_target_size();
+    let frame = pick_ico_frame(TRAY_ICON_ICO, target).unwrap_or(TRAY_ICON_ICO);
+    Image::from_bytes(frame)
+        .or_else(|_| Image::from_bytes(TRAY_ICON_ICO))
+        .ok()
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,7 +251,14 @@ fn sync_tray_checks(state: &AppState) {
     }
 }
 
+/// Menu changes are marshalled to the main thread: doing them from a worker while holding the
+/// tray locks can deadlock against `sync_tray_checks` running on the main thread.
 fn rebuild_tray_menu(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || rebuild_tray_menu_now(&handle));
+}
+
+fn rebuild_tray_menu_now(app: &AppHandle) {
     let state = app.state::<AppState>();
     let s = state.settings.lock().clone();
     let Ok(open_item) = MenuItem::with_id(app, "open", "Abrir Kora Mic", true, None::<&str>) else {
@@ -250,6 +336,11 @@ fn refresh_devices(state: tauri::State<'_, AppState>) -> DeviceList {
     devs
 }
 
+fn save_current_settings(state: &AppState) {
+    let s = state.settings.lock().clone();
+    let _ = save_settings(&s);
+}
+
 #[tauri::command]
 fn set_devices(
     state: tauri::State<'_, AppState>,
@@ -288,6 +379,7 @@ fn set_monitor_enabled(
         save_settings(&s)?;
     }
     sync_tray_checks(&state);
+    state.engine.cancel_voice_test();
     state
         .engine
         .set_monitor_enabled(Some(&monitor_output_device), monitor_enabled)
@@ -295,21 +387,25 @@ fn set_monitor_enabled(
 
 #[tauri::command]
 fn update_dsp_live(
+    app: AppHandle,
     state: tauri::State<'_, AppState>,
     dsp: DspParams,
     active_preset: Option<String>,
 ) {
     state.engine.params.update(&dsp);
-    {
+    let preset_changed = {
         let mut s = state.settings.lock();
         s.dsp = dsp;
-        if let Some(preset) = active_preset {
-            s.active_preset = preset;
-        } else {
-            s.active_preset = "custom".to_string();
-        }
+        let next = active_preset.unwrap_or_else(|| "custom".to_string());
+        let changed = s.active_preset != next;
+        s.active_preset = next;
+        changed
+    };
+    if preset_changed {
+        rebuild_tray_menu(&app);
+    } else {
+        sync_tray_checks(&state);
     }
-    sync_tray_checks(&state);
 }
 
 #[tauri::command]
@@ -340,6 +436,25 @@ fn update_preferences(
     Ok(())
 }
 
+/// Mute and bus controls belong to the current session, never to a voice profile.
+fn keep_session_controls(next: &mut DspParams, current: &DspParams) {
+    next.muted = current.muted;
+    next.bus_b_enabled = current.bus_b_enabled;
+    next.bus_a_gain_db = current.bus_a_gain_db;
+    next.bus_b_gain_db = current.bus_b_gain_db;
+}
+
+/// Reset the factory profiles (first, in their original order) and keep the user's own.
+fn restore_builtin_profiles(profiles: &mut Vec<PresetDef>) {
+    let mut restored = builtin_presets();
+    let custom: Vec<PresetDef> = profiles
+        .drain(..)
+        .filter(|p| !restored.iter().any(|b| b.id == p.id))
+        .collect();
+    restored.extend(custom);
+    *profiles = restored;
+}
+
 #[tauri::command]
 fn apply_preset(
     app: AppHandle,
@@ -355,10 +470,7 @@ fn apply_preset(
         .ok_or_else(|| format!("Perfil '{preset_id}' no encontrado"))?;
 
     let mut new_dsp = found.dsp;
-    new_dsp.muted = s.dsp.muted;
-    new_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
-    new_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
-    new_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
+    keep_session_controls(&mut new_dsp, &s.dsp);
 
     state.engine.params.update(&new_dsp);
     s.dsp = new_dsp.clone();
@@ -418,6 +530,9 @@ fn delete_profile(
     if s.auto_profile_base_profile.as_deref() == Some(preset_id.as_str()) {
         s.auto_profile_base_profile = None;
     }
+    for rule in s.auto_profile_rules.iter_mut().filter(|r| r.profile_id == preset_id) {
+        rule.enabled = false;
+    }
     if s.active_preset == preset_id {
         s.active_preset = "custom".to_string();
     }
@@ -427,6 +542,7 @@ fn delete_profile(
         active_preset: s.active_preset.clone(),
     };
     drop(s);
+    let _ = register_configured_shortcuts(&app);
     rebuild_tray_menu(&app);
     Ok(payload)
 }
@@ -437,8 +553,12 @@ fn reset_default_profiles(
     state: tauri::State<'_, AppState>,
 ) -> Result<ProfilesUpdatePayload, String> {
     let mut s = state.settings.lock();
-    s.profiles = builtin_presets();
+    restore_builtin_profiles(&mut s.profiles);
     s.active_preset = "my-voice".to_string();
+    let mut dsp = s.profiles[0].dsp.clone();
+    keep_session_controls(&mut dsp, &s.dsp);
+    state.engine.params.update(&dsp);
+    s.dsp = dsp;
     save_settings(&s)?;
     let payload = ProfilesUpdatePayload {
         profiles: s.profiles.clone(),
@@ -491,6 +611,7 @@ fn import_profile_json(
     }
 
     let mut s = state.settings.lock();
+    keep_session_controls(&mut parsed.dsp, &s.dsp);
     state.engine.params.update(&parsed.dsp);
     let safe_dsp = state.engine.params.snapshot();
     parsed.dsp = safe_dsp.clone();
@@ -530,6 +651,7 @@ fn handle_close_action(app: AppHandle, state: tauri::State<'_, AppState>) -> Res
         }
     } else {
         state.is_quitting.store(true, Ordering::SeqCst);
+        save_current_settings(&state);
         state.engine.stop();
         app.exit(0);
     }
@@ -547,6 +669,7 @@ fn window_minimize(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn quit_app(app: AppHandle, state: tauri::State<'_, AppState>) {
     state.is_quitting.store(true, Ordering::SeqCst);
+    save_current_settings(&state);
     state.engine.stop();
     app.exit(0);
 }
@@ -563,16 +686,19 @@ async fn check_for_updates() -> Result<updater::UpdateCheckResult, String> {
 async fn install_update(
     app: AppHandle,
     download_url: Option<String>,
+    sha256: Option<String>,
     release_url: String,
 ) -> Result<(), String> {
-    if let Some(url) = download_url {
+    // Without a published checksum the user is sent to the release page instead
+    if let (Some(url), Some(hash)) = (download_url, sha256) {
         if !url.is_empty() {
-            let dl_res = tauri::async_runtime::spawn_blocking(move || updater::spawn_self_update(&url))
+            let dl_res = tauri::async_runtime::spawn_blocking(move || updater::spawn_self_update(&url, &hash))
                 .await
                 .map_err(|e| format!("Error iniciando actualización: {e}"))?;
             dl_res?;
             let state = app.state::<AppState>();
             state.is_quitting.store(true, Ordering::SeqCst);
+            save_current_settings(&state);
             state.engine.stop();
             app.exit(0);
             return Ok(());
@@ -629,10 +755,7 @@ fn cycle_profile_shared(app: &AppHandle) {
         let next_idx = (cur_idx + 1) % s.profiles.len();
         let next_prof = s.profiles[next_idx].clone();
         let mut next_dsp = next_prof.dsp;
-        next_dsp.muted = s.dsp.muted;
-        next_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
-        next_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
-        next_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
+        keep_session_controls(&mut next_dsp, &s.dsp);
         state.engine.params.update(&next_dsp);
         s.dsp = next_dsp;
         s.active_preset = next_prof.id;
@@ -658,10 +781,7 @@ fn apply_profile_shared(app: &AppHandle, profile_id: &str, subtitle: &str) {
         let mut s = state.settings.lock();
         if let Some(prof) = s.profiles.iter().find(|p| p.id == profile_id).cloned() {
             let mut next_dsp = prof.dsp;
-            next_dsp.muted = s.dsp.muted;
-            next_dsp.bus_b_enabled = s.dsp.bus_b_enabled;
-            next_dsp.bus_a_gain_db = s.dsp.bus_a_gain_db;
-            next_dsp.bus_b_gain_db = s.dsp.bus_b_gain_db;
+            keep_session_controls(&mut next_dsp, &s.dsp);
             state.engine.params.update(&next_dsp);
             s.dsp = next_dsp;
             s.active_preset = prof.id;
@@ -719,7 +839,9 @@ fn register_configured_shortcuts(app: &AppHandle) -> Result<(), String> {
     }
 
     let prof_trim = prof_str.trim();
-    if !prof_trim.is_empty() && !used.contains(&prof_trim.to_lowercase()) {
+    if !prof_trim.is_empty() && used.contains(&prof_trim.to_lowercase()) {
+        errors.push(format!("{prof_trim} ya está asignado a silenciar"));
+    } else if !prof_trim.is_empty() {
         match prof_trim.parse::<Shortcut>() {
             Ok(sc) => {
                 used.insert(prof_trim.to_lowercase());
@@ -737,7 +859,11 @@ fn register_configured_shortcuts(app: &AppHandle) -> Result<(), String> {
 
     for (pid, combo_raw) in prof_map {
         let combo = combo_raw.trim();
-        if combo.is_empty() || used.contains(&combo.to_lowercase()) {
+        if combo.is_empty() {
+            continue;
+        }
+        if used.contains(&combo.to_lowercase()) {
+            errors.push(format!("{combo} está repetido en dos acciones"));
             continue;
         }
         match combo.parse::<Shortcut>() {
@@ -798,6 +924,7 @@ fn set_hotkeys_active(app: AppHandle, active: bool) {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // one argument per IPC field
 #[tauri::command]
 fn update_automation_settings(
     app: AppHandle,
@@ -847,7 +974,7 @@ fn get_start_with_windows() -> bool {
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
-        return out.map(|o| o.status.success()).unwrap_or(false);
+        out.map(|o| o.status.success()).unwrap_or(false)
     }
     #[cfg(not(target_os = "windows"))]
     false
@@ -881,7 +1008,7 @@ fn set_start_with_windows(enabled: bool) -> Result<bool, String> {
             if !out.status.success() {
                 return Err("Windows no permitió activar el inicio automático".to_string());
             }
-            return Ok(true);
+            Ok(true)
         } else {
             let _ = std::process::Command::new("reg")
                 .args([
@@ -893,7 +1020,7 @@ fn set_start_with_windows(enabled: bool) -> Result<bool, String> {
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output();
-            return Ok(false);
+            Ok(false)
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -1005,9 +1132,14 @@ fn stop_voice_test(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.engine.stop_voice_test(Some(&mon_dev))
 }
 
+// Polled ~9 times a second: runs off the UI thread. Setters stay sync to preserve their order.
 #[tauri::command]
-fn get_system_mixer(device_name: Option<String>) -> Result<MixerSnapshot, String> {
-    mixer::get_mixer_snapshot(device_name.as_deref())
+async fn get_system_mixer(device_name: Option<String>) -> Result<MixerSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        mixer::get_mixer_snapshot(device_name.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Error leyendo el mezclador: {e}"))?
 }
 
 #[tauri::command]
@@ -1160,6 +1292,7 @@ pub fn run() {
                                 let _ = save_settings(&s);
                                 (s.monitor_output_device.clone(), s.monitor_enabled)
                             };
+                            state.engine.cancel_voice_test();
                             let _ = state.engine.set_monitor_enabled(Some(&mon_dev), mon_on);
                             sync_tray_checks(&state);
                             if let Some(win) = app.get_webview_window("main") {
@@ -1168,6 +1301,7 @@ pub fn run() {
                         }
                         "quit" => {
                             state.is_quitting.store(true, Ordering::SeqCst);
+                            save_current_settings(&state);
                             state.engine.stop();
                             app.exit(0);
                         }
@@ -1189,9 +1323,9 @@ pub fn run() {
                     }
                 });
 
-            // Dedicated frameless high-visibility tray icon (embedded in binary)
-            if let Ok(tray_img) = Image::from_bytes(TRAY_ICON_PNG) {
-                tray_builder = tray_builder.icon(tray_img.to_owned());
+            // Dedicated multi-size linocut tray icon picked at exact system tray size (SM_CXSMICON)
+            if let Some(tray_img) = load_tray_icon() {
+                tray_builder = tray_builder.icon(tray_img);
             } else if let Some(def_img) = app.default_window_icon().cloned() {
                 tray_builder = tray_builder.icon(def_img);
             }
@@ -1379,7 +1513,7 @@ pub fn run() {
                 };
                 state.engine.poll_voice_test_cleanup(Some(&mon_dev));
 
-                if state.engine.has_stream_error() {
+                if state.engine.has_stream_error() || state.engine.missing_device_returned() {
                     let devs = list_devices();
                     *state.devices_cache.lock() = devs.clone();
                     if let Ok(status_message) = state.engine.start_routing(
@@ -1417,6 +1551,13 @@ pub fn run() {
                 if meter_app.state::<AppState>().is_quitting.load(Ordering::SeqCst) {
                     break;
                 }
+                {
+                    let state = meter_app.state::<AppState>();
+                    if state.engine.meters.voice_test_mode.load(Ordering::Relaxed) == 3 {
+                        let mon_dev = state.settings.lock().monitor_output_device.clone();
+                        state.engine.poll_voice_test_cleanup(Some(&mon_dev));
+                    }
+                }
                 if let Some(win) = meter_app.get_webview_window("main") {
                     if !win.is_minimized().unwrap_or(false) {
                         let meters: MeterSnapshot =
@@ -1439,4 +1580,47 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restoring_base_profiles_keeps_user_profiles() {
+        let mut list = builtin_presets();
+        list.remove(1);
+        list[0].name = "Cambiado".to_string();
+        let mut mine = list[0].clone();
+        mine.id = "custom-1".to_string();
+        list.push(mine);
+
+        restore_builtin_profiles(&mut list);
+
+        assert_eq!(list.len(), builtin_presets().len() + 1);
+        assert_eq!(list[0].name, "Mi voz");
+        assert_eq!(list.last().map(|p| p.id.as_str()), Some("custom-1"));
+    }
+
+    #[test]
+    fn tray_ico_picker_selects_exact_and_nearest_sizes() {
+        let f16 = pick_ico_frame(TRAY_ICON_ICO, 16).expect("16px frame");
+        let img16 = Image::from_bytes(f16).expect("decode 16px");
+        assert_eq!((img16.width(), img16.height()), (16, 16));
+
+        let f18 = pick_ico_frame(TRAY_ICON_ICO, 18).expect("18px -> 20px frame");
+        let img18 = Image::from_bytes(f18).expect("decode 20px");
+        assert_eq!((img18.width(), img18.height()), (20, 20));
+
+        let f24 = pick_ico_frame(TRAY_ICON_ICO, 24).expect("24px frame");
+        let img24 = Image::from_bytes(f24).expect("decode 24px");
+        assert_eq!((img24.width(), img24.height()), (24, 24));
+
+        let f512 = pick_ico_frame(TRAY_ICON_ICO, 512).expect("fallback largest");
+        let img512 = Image::from_bytes(f512).expect("decode 256px");
+        assert_eq!((img512.width(), img512.height()), (256, 256));
+
+        assert!(pick_ico_frame(&[], 16).is_none());
+        assert!(pick_ico_frame(&[0, 0, 2, 0, 1, 0], 16).is_none());
+    }
 }

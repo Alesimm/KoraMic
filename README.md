@@ -20,7 +20,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/Alesimm/KoraMic/releases/latest">Descargar v1.1.0</a> ·
+    <a href="https://github.com/Alesimm/KoraMic/releases/latest">Descargar v1.2.0</a> ·
     <a href="#características">Características</a> ·
     <a href="#inicio-rápido">Inicio rápido</a> ·
     <a href="#compilar-desde-el-código-fuente">Compilar</a> ·
@@ -46,7 +46,7 @@
 - **Panel 2D de Tono:** ajusta el carácter de tu voz entre *Cálido*, *Brillo*, *Presencia* y *Suave*.
 - **Ecualizador de 3 bandas (`±18 dB`):** control independiente de *Graves*, *Medios* y *Agudos*.
 - **Supresión de ruido inteligente (RNNoise):** reduce tecleo, ventiladores y ruido ambiente en tiempo real en Rust puro, compatible con **cualquier frecuencia de muestreo** (`44.1 / 48 / 96 kHz`) y con control de intensidad.
-- **Dinámica y protección:** *Compresor vocal*, *Noise Gate* con **Umbral** y **Caída (`40–1200 ms`)**, **Filtro anti-retumbo (HPF 80 Hz)**, **Mono** y **Limitador suave (`-1.0 dBFS` knee / `-0.2 dBFS` techo)**.
+- **Dinámica y protección:** *Compresor vocal*, *Noise Gate* con **Umbral** y **Caída (`40–1200 ms`)**, **Corte grave** (filtro anti-retumbo, 80 Hz), **Mono** y **Limitador suave (`-1.0 dBFS` knee / `-0.2 dBFS` techo)**.
 - **Laboratorio Experimental:** *Calidez armónica*, *Cuerpo grave*, *De-Esser* de banda dividida (suaviza las «S» sin apagar graves ni vocales), *Pitch* (`-6` a `+6 st`), *Reverb de sala* y *Modo Radio / Comms*.
 - **Herramientas de precisión vocal:** **Auto-ajustar** (mide ruido y voz en 4 s para calibrar Ganancia y Umbral), **Probar 5 s** (grabación en memoria sin escribir en disco), **Original A/B** (comparación instantánea sin efectos), **Peak-Hold** real y **reconexión automática** de micrófonos USB.
 - **Monitoreo en vivo (`Oír en A`):** escúchate en tus auriculares mientras ajustas cada efecto sin cortar la salida virtual.
@@ -61,7 +61,7 @@
 - **Cambio automático por aplicación o juego (desactivado por defecto):** prioridad configurable (`▲`/`▼`), retorno opcional al perfil base al cerrar la app y detección nativa ligera sin subprocesos.
 - **Inicio con Windows y acceso a configuración:** toggle directo en *Ajustes → General* y botón para abrir la carpeta de `settings.json`.
 - **Segundo plano ultraligero e instancia única:** al cerrar la ventana se libera la interfaz y solo sigue activo el motor de audio con tooltip vivo en la bandeja; al reabrir recupera la misma instancia sin duplicar iconos.
-- **Actualizador integrado:** comprobación automática en segundo plano (filtrando versiones preliminares) y actualización en 1 clic desde GitHub Releases.
+- **Actualizador integrado:** comprobación automática en segundo plano (filtrando versiones preliminares) y actualización en 1 clic desde GitHub Releases, verificada con su huella SHA-256.
 
 ---
 
@@ -136,7 +136,8 @@ cargo build --release --manifest-path src-tauri/Cargo.toml --features custom-pro
 - [x] **`v0.8.0`** — Atajos globales seguros y base de cambio automático (desactivado por defecto).
 - [x] **`v1.0.x`** — Lanzamiento estable con bienvenida animada, asistente inicial, vista completa de Configuración, grabador de atajos (incluidos atajos directos por perfil), panel por app con prioridad y retorno al perfil base, selector de tamaño de ventana, inicio con Windows y apertura sin destellos.
 - [x] **`v1.1.0`** — Mezclador de audio del sistema por aplicación, RNNoise universal (cualquier frecuencia de muestreo), De-Esser de banda dividida, limitador suave, Auto-ajustar, Probar 5 s en memoria, Original A/B, Peak-Hold, reconexión automática USB y submenú de perfiles en bandeja.
-- [ ] **`v1.2+`** — Perfiles comunitarios y visualización avanzada por aplicación.
+- [x] **`v1.2.0`** — Mezclador con canal propio por aplicación, controles sin chasquidos, actualizaciones verificadas, reconexión de audio más fiable y accesibilidad mejorada.
+- [ ] **`v1.3+`** — Perfiles comunitarios y visualización avanzada por aplicación.
 
 ---
 

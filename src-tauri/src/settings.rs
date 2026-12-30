@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +82,7 @@ pub struct PresetDef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub input_device: String,
     pub main_output_device: String,
@@ -307,35 +308,49 @@ pub fn builtin_presets() -> Vec<PresetDef> {
 }
 
 pub fn config_path() -> Option<PathBuf> {
-    ProjectDirs::from("com", "koramic", "KoraMic")
-        .map(|dirs| dirs.config_dir().join("settings.json"))
+    config_dir().map(|dir| dir.join("settings.json"))
 }
 
 pub fn config_dir() -> Option<PathBuf> {
+    // Development builds can run next to the installed app without touching its settings
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("KORAMIC_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
     ProjectDirs::from("com", "koramic", "KoraMic").map(|dirs| dirs.config_dir().to_path_buf())
 }
 
 pub fn load_saved_settings_fast() -> (AppSettings, bool) {
-    if let Some(path) = config_path() {
-        if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
-                let mut changed = false;
-                if parsed.theme != "light" && parsed.theme != "dark" {
-                    parsed.theme = "light".to_string();
-                    changed = true;
-                }
-                if parsed.profiles.is_empty() {
-                    parsed.profiles = builtin_presets();
-                    changed = true;
-                }
-                if changed {
-                    let _ = save_settings(&parsed);
-                }
-                return (parsed, true);
-            }
-        }
+    match config_path() {
+        Some(path) => load_from(&path),
+        None => (AppSettings::default(), false),
     }
-    (AppSettings::default(), false)
+}
+
+fn load_from(path: &Path) -> (AppSettings, bool) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return (AppSettings::default(), false);
+    };
+    // Notepad may prepend a BOM, which serde_json rejects
+    let Ok(mut parsed) = serde_json::from_str::<AppSettings>(raw.trim_start_matches('\u{feff}'))
+    else {
+        // Keep the unreadable file so the user's profiles are not lost on the next save
+        let _ = fs::copy(path, path.with_extension("corrupto.json"));
+        return (AppSettings::default(), false);
+    };
+    let mut changed = false;
+    if parsed.theme != "light" && parsed.theme != "dark" {
+        parsed.theme = "light".to_string();
+        changed = true;
+    }
+    if parsed.profiles.is_empty() {
+        parsed.profiles = builtin_presets();
+        changed = true;
+    }
+    if changed {
+        let _ = save_to(path, &parsed);
+    }
+    (parsed, true)
 }
 
 pub fn apply_smart_device_defaults(settings: &mut AppSettings, devices: &DeviceList) {
@@ -375,10 +390,79 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     let Some(path) = config_path() else {
         return Err("No se pudo resolver la ruta de configuración".to_string());
     };
+    save_to(&path, settings)
+}
+
+/// Write to a temporary file and rename over the old one, so a power cut never leaves a
+/// half-written settings file.
+fn save_to(path: &Path, settings: &AppSettings) -> Result<(), String> {
+    static WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Error creando carpeta config: {e}"))?;
     }
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("Error serializando configuración: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("Error guardando configuración: {e}"))
+    let tmp = path.with_extension("json.tmp");
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    };
+    write().map_err(|e| format!("Error guardando configuración: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("koramic-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.json")
+    }
+
+    #[test]
+    fn settings_round_trip_and_overwrite() {
+        let path = temp_file("roundtrip");
+        let mut cfg = AppSettings { theme: "dark".to_string(), ..Default::default() };
+        save_to(&path, &cfg).unwrap();
+        cfg.window_size = "large".to_string();
+        save_to(&path, &cfg).unwrap();
+
+        let (loaded, had_file) = load_from(&path);
+        assert!(had_file);
+        assert_eq!((loaded.theme.as_str(), loaded.window_size.as_str()), ("dark", "large"));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn partial_file_with_bom_keeps_the_values_it_has() {
+        let path = temp_file("partial");
+        fs::write(&path, "\u{feff}{\"theme\":\"dark\",\"dsp\":{\"gainDb\":3.0}}").unwrap();
+
+        let (loaded, had_file) = load_from(&path);
+        assert!(had_file);
+        assert_eq!(loaded.theme, "dark");
+        assert_eq!(loaded.dsp.gain_db, 3.0);
+        assert!(!loaded.profiles.is_empty());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up() {
+        let path = temp_file("corrupt");
+        fs::write(&path, "{ roto").unwrap();
+
+        let (_, had_file) = load_from(&path);
+        assert!(!had_file);
+        let backup = path.with_extension("corrupto.json");
+        assert_eq!(fs::read_to_string(backup).unwrap(), "{ roto");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
 }

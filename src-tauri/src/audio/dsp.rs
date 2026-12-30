@@ -170,6 +170,12 @@ impl CompactReverb {
         }
     }
 
+    fn clear(&mut self) {
+        self.combs.iter_mut().for_each(|c| c.fill(0.0));
+        self.allpasses.iter_mut().for_each(|a| a.fill(0.0));
+        self.comb_lp = [0.0; 4];
+    }
+
     #[inline]
     fn process(&mut self, input: f32) -> f32 {
         let feedback = 0.78_f32;
@@ -180,6 +186,10 @@ impl CompactReverb {
             let idx = self.comb_idx[i];
             let delayed = buf[idx];
             self.comb_lp[i] = delayed * (1.0 - damp) + self.comb_lp[i] * damp;
+            // Flush inaudible tails to zero: denormal floats are very slow on x86
+            if self.comb_lp[i].abs() < 1e-20 {
+                self.comb_lp[i] = 0.0;
+            }
             buf[idx] = input + self.comb_lp[i] * feedback;
             self.comb_idx[i] = (idx + 1) % buf.len();
             acc += delayed;
@@ -213,6 +223,11 @@ impl GranularPitchShifter {
             phase: 0.0,
             window: (0.022 * sample_rate).clamp(256.0, 3800.0),
         }
+    }
+
+    fn clear(&mut self) {
+        self.buf.fill(0.0);
+        self.phase = 0.0;
     }
 
     #[inline]
@@ -250,7 +265,7 @@ impl GranularPitchShifter {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct DspParams {
     pub muted: bool,
     pub mono: bool,
@@ -472,6 +487,29 @@ pub fn linear_to_db(lin: f32) -> f32 {
     }
 }
 
+/// Linear on/off ramp used to crossfade switches instead of cutting the waveform.
+#[inline]
+fn ramp(value: &mut f32, on: bool, step: f32) {
+    *value = if on { (*value + step).min(1.0) } else { (*value - step).max(0.0) };
+}
+
+/// Continuous controls that glide to their target so dragging never produces steps.
+fn glide_targets(p: &DspParams) -> [f32; 11] {
+    [
+        p.tone_x,
+        p.tone_y,
+        p.eq_bass_db,
+        p.eq_mid_db,
+        p.eq_high_db,
+        p.comp_amount,
+        p.drive_amount,
+        p.bass_body,
+        p.deesser_amount,
+        p.reverb_amount,
+        p.rnnoise_amount,
+    ]
+}
+
 /// Real-time stereo voice processor owned exclusively by the audio capture callback.
 pub struct VoiceProcessor {
     sample_rate: f32,
@@ -518,6 +556,26 @@ pub struct VoiceProcessor {
     deesser_env: f32,
     pitch_shifter: GranularPitchShifter,
     reverb: CompactReverb,
+    // Dry path delay that keeps the RNNoise wet/dry mix phase-aligned (~20 ms)
+    dry_delay: [f32; 4096],
+    dry_delay_pos: usize,
+    dry_delay_len: usize,
+    // Final mute ramp applied after every effect (negative = not initialised yet)
+    mute_gain: f32,
+    reverb_dirty: bool,
+    pitch_dirty: bool,
+    // Glided controls and switch crossfades (0 = off, 1 = on)
+    glide: [f32; 11],
+    glide_ready: bool,
+    low_cut_mix: f32,
+    radio_mix: f32,
+    pitch_mix: f32,
+    pitch_last: f32,
+    bypass_mix: f32,
+    rn_mix: f32,
+    rn_age: usize,
+    drive_now: f32,
+    reverb_send: f32,
 }
 
 impl VoiceProcessor {
@@ -565,6 +623,23 @@ impl VoiceProcessor {
             deesser_env: 0.0,
             pitch_shifter: GranularPitchShifter::new(sr),
             reverb: CompactReverb::new(sr),
+            dry_delay: [0.0; 4096],
+            dry_delay_pos: 0,
+            dry_delay_len: ((sr * 0.02).round() as usize).clamp(1, 4096),
+            mute_gain: -1.0,
+            reverb_dirty: false,
+            pitch_dirty: false,
+            glide: [0.0; 11],
+            glide_ready: false,
+            low_cut_mix: 0.0,
+            radio_mix: 0.0,
+            pitch_mix: 0.0,
+            pitch_last: 0.0,
+            bypass_mix: 0.0,
+            rn_mix: 0.0,
+            rn_age: 0,
+            drive_now: 0.0,
+            reverb_send: 0.0,
         };
         for ch in 0..2 {
             proc.deesser_bp[ch].set_bandpass(sr, 6200.0, 1.4);
@@ -589,6 +664,37 @@ impl VoiceProcessor {
         self.rn_fifo_r = 0;
         self.rn_fifo_w = 0;
         self.rn_fifo_len = 0;
+        self.dry_delay.fill(0.0);
+        self.dry_delay_pos = 0;
+        self.rn_mix = 0.0;
+        self.rn_age = 0;
+    }
+
+    fn reset_rnnoise_if_used(&mut self) {
+        if self.rn_age > 0 {
+            self.reset_rnnoise_state();
+        }
+    }
+
+    #[inline]
+    fn delay_dry(&mut self, x: f32) -> f32 {
+        let y = self.dry_delay[self.dry_delay_pos];
+        self.dry_delay[self.dry_delay_pos] = x;
+        self.dry_delay_pos = (self.dry_delay_pos + 1) % self.dry_delay_len;
+        y
+    }
+
+    /// Drop reverb / pitch history so it can't resurface after mute or re-enable.
+    fn clear_tails(&mut self) {
+        if self.reverb_dirty {
+            self.reverb.clear();
+            self.reverb_send = 0.0;
+            self.reverb_dirty = false;
+        }
+        if self.pitch_dirty {
+            self.pitch_shifter.clear();
+            self.pitch_dirty = false;
+        }
     }
 
     #[inline]
@@ -718,8 +824,71 @@ impl VoiceProcessor {
         }
     }
 
+    /// Splits the block into short chunks so controls glide smoothly at any buffer size.
     pub fn process_stereo_block(&mut self, samples: &mut [f32], params: &DspParams) -> BlockMetrics {
+        const CHUNK_FRAMES: usize = 16;
+        let on = |b: bool| if b { 1.0 } else { 0.0 };
+        let targets = glide_targets(params);
+        if !self.glide_ready {
+            // First block: start at the saved settings, without sweeping into them
+            self.glide_ready = true;
+            self.glide = targets;
+            self.low_cut_mix = on(params.low_cut);
+            self.radio_mix = on(params.radio_mode);
+            self.pitch_mix = on(params.pitch_semitones.abs() > 0.05);
+            self.bypass_mix = on(params.bypass_effects);
+            self.drive_now = params.drive_amount.clamp(0.0, 1.0);
+        }
+
+        let mut live = params.clone();
+        let mut total = BlockMetrics {
+            input_rms: 0.0,
+            output_rms: 0.0,
+            output_peak: 0.0,
+            gain_reduction_db: 0.0,
+            gate_open: self.gate_open,
+            clipped: false,
+        };
+        let frames = (samples.len() / 2).max(1) as f32;
+        for chunk in samples.chunks_mut(CHUNK_FRAMES * 2) {
+            let n = (chunk.len() / 2) as f32;
+            let k = 1.0 - (-n / (0.015 * self.sample_rate)).exp();
+            for (value, target) in self.glide.iter_mut().zip(targets) {
+                *value += (target - *value) * k;
+                if (target - *value).abs() < 1e-3 {
+                    *value = target;
+                }
+            }
+            [
+                live.tone_x,
+                live.tone_y,
+                live.eq_bass_db,
+                live.eq_mid_db,
+                live.eq_high_db,
+                live.comp_amount,
+                live.drive_amount,
+                live.bass_body,
+                live.deesser_amount,
+                live.reverb_amount,
+                live.rnnoise_amount,
+            ] = self.glide;
+
+            let m = self.process_chunk(chunk, &live);
+            total.input_rms += m.input_rms * m.input_rms * n;
+            total.output_rms += m.output_rms * m.output_rms * n;
+            total.output_peak = total.output_peak.max(m.output_peak);
+            total.gain_reduction_db = total.gain_reduction_db.max(m.gain_reduction_db);
+            total.gate_open = m.gate_open;
+            total.clipped |= m.clipped;
+        }
+        total.input_rms = (total.input_rms / frames).sqrt();
+        total.output_rms = (total.output_rms / frames).sqrt();
+        total
+    }
+
+    fn process_chunk(&mut self, samples: &mut [f32], params: &DspParams) -> BlockMetrics {
         self.update_filters(params);
+        let fade_step = 1.0 / (0.010 * self.sample_rate);
 
         let target_gain = if params.muted { 0.0 } else { db_to_linear(params.gain_db) };
         let gain_coeff = 1.0 - (-1.0 / (0.006 * self.sample_rate)).exp();
@@ -740,7 +909,9 @@ impl VoiceProcessor {
         let comp_att = 1.0 - (-1.0 / (0.008 * self.sample_rate)).exp();
         let comp_rel = 1.0 - (-1.0 / (0.095 * self.sample_rate)).exp();
 
-        let drive = params.drive_amount.clamp(0.0, 1.0);
+        // Saturation is very sensitive to steps, so it is interpolated sample by sample
+        let drive_target = params.drive_amount.clamp(0.0, 1.0);
+        let drive_step = (drive_target - self.drive_now) / (samples.len() / 2).max(1) as f32;
         let deess = params.deesser_amount.clamp(0.0, 1.0);
         let deesser_att = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
         let deesser_rel = 1.0 - (-1.0 / (0.045 * self.sample_rate)).exp();
@@ -752,11 +923,20 @@ impl VoiceProcessor {
         let mut clipped = false;
         let mut max_gr_db = 0.0_f32;
 
+        let mute_target = if params.muted { 0.0 } else { 1.0 };
+        if self.mute_gain < 0.0 {
+            // First block: a session that starts muted must not leak during the ramp
+            self.mute_gain = mute_target;
+            self.smooth_gain *= mute_target;
+        }
+
         let frames = samples.len() / 2;
         for frame in 0..frames {
             let idx = frame * 2;
-            let raw_l = samples[idx];
-            let raw_r = samples[idx + 1];
+            // A faulty driver sample (NaN/Inf) would poison every filter state forever
+            let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+            let raw_l = finite(samples[idx]);
+            let raw_r = finite(samples[idx + 1]);
 
             if raw_l.abs().max(raw_r.abs()) >= 0.995 {
                 clipped = true;
@@ -767,19 +947,37 @@ impl VoiceProcessor {
 
             let (mut l, mut r) = if params.mono { (mono_in, mono_in) } else { (raw_l, raw_r) };
 
-            if params.bypass_effects && !params.muted {
-                self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
-                l *= self.smooth_gain;
-                r *= self.smooth_gain;
-                self.gate_open = true;
+            // Fully muted: exact silence, and no effect needs to run
+            if params.muted && self.mute_gain == 0.0 {
+                self.clear_tails();
+                self.reset_rnnoise_if_used();
+                self.smooth_gain = 0.0;
+                self.gate_open = false;
+                samples[idx] = 0.0;
+                samples[idx + 1] = 0.0;
+                continue;
+            }
+
+            self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
+            let (orig_l, orig_r) = (l * self.smooth_gain, r * self.smooth_gain);
+            ramp(&mut self.bypass_mix, params.bypass_effects, fade_step);
+
+            if self.bypass_mix >= 1.0 {
+                l = orig_l;
+                r = orig_r;
+                self.gate_open = !params.muted;
+                self.clear_tails();
+                self.reset_rnnoise_if_used();
             } else {
-                if params.low_cut {
-                    l = self.hpf[0].process(l);
-                    r = self.hpf[1].process(r);
+                ramp(&mut self.low_cut_mix, params.low_cut, fade_step);
+                if self.low_cut_mix > 0.0 {
+                    l += (self.hpf[0].process(l) - l) * self.low_cut_mix;
+                    r += (self.hpf[1].process(r) - r) * self.low_cut_mix;
                 }
 
                 // Neural noise suppression (RNNoise / nnnoiseless, any sample rate)
-                if params.rnnoise_enabled && !params.muted {
+                let rn_wanted = params.rnnoise_enabled && !params.muted;
+                if rn_wanted || self.rn_mix > 0.0 {
                     let wet = params.rnnoise_amount.clamp(0.0, 1.0);
                     let dry_mono = 0.5 * (l + r);
                     let clean = if is_48k {
@@ -810,14 +1008,17 @@ impl VoiceProcessor {
                         self.process_rnnoise_resampled(dry_mono)
                     };
 
-                    let mixed = dry_mono * (1.0 - wet) + clean * wet;
-                    l = mixed;
-                    r = mixed;
-                } else if self.rnnoise_ready || self.rnnoise_pos > 0 || self.rn_has_prev_in {
-                    self.reset_rnnoise_state();
+                    let mixed = self.delay_dry(dry_mono) * (1.0 - wet) + clean * wet;
+                    // Keep the direct voice until the ~20 ms pipeline is full, then crossfade
+                    self.rn_age = self.rn_age.saturating_add(1);
+                    let warm = self.rnnoise_ready && self.rn_age > self.dry_delay_len;
+                    ramp(&mut self.rn_mix, rn_wanted && warm, fade_step);
+                    l += (mixed - l) * self.rn_mix;
+                    r += (mixed - r) * self.rn_mix;
+                } else {
+                    self.reset_rnnoise_if_used();
                 }
 
-                self.smooth_gain += (target_gain - self.smooth_gain) * gain_coeff;
                 l *= self.smooth_gain;
                 r *= self.smooth_gain;
 
@@ -884,20 +1085,27 @@ impl VoiceProcessor {
                     r *= comp_gain;
                 }
 
+                self.drive_now += drive_step;
+                let drive = self.drive_now;
                 if drive > 0.01 {
                     let k = 1.0 + drive * 7.5;
                     let norm = k.tanh();
-                    l = (l * k + 0.08 * drive * l * l).tanh() / norm;
-                    r = if params.mono {
-                        l
-                    } else {
-                        (r * k + 0.08 * drive * r * r).tanh() / norm
+                    // Blend in below 5 %: the curve alone adds ~2.4 dB as soon as it engages
+                    let blend = ((drive - 0.01) / 0.04).min(1.0);
+                    let shape = |x: f32| {
+                        x + ((x * k + 0.08 * drive * x * x).tanh() / norm - x) * blend
                     };
+                    l = shape(l);
+                    r = if params.mono { l } else { shape(r) };
                 }
 
-                if params.radio_mode {
-                    l = self.radio_bp[0].process(l) * 1.45;
-                    r = if params.mono { l } else { self.radio_bp[1].process(r) * 1.45 };
+                ramp(&mut self.radio_mix, params.radio_mode, fade_step);
+                if self.radio_mix > 0.0 {
+                    let wet_l = self.radio_bp[0].process(l) * 1.45;
+                    let wet_r =
+                        if params.mono { wet_l } else { self.radio_bp[1].process(r) * 1.45 };
+                    l += (wet_l - l) * self.radio_mix;
+                    r += (wet_r - r) * self.radio_mix;
                 }
 
                 // Split-band De-Esser (subtracts only sibilance around 6.2 kHz)
@@ -922,22 +1130,51 @@ impl VoiceProcessor {
                 }
 
                 // Real-time Pitch Shifter (-6 to +6 semitones)
-                if params.pitch_semitones.abs() > 0.05 {
+                let pitch_on = params.pitch_semitones.abs() > 0.05;
+                if pitch_on {
+                    self.pitch_last = params.pitch_semitones;
+                }
+                ramp(&mut self.pitch_mix, pitch_on, fade_step);
+                if self.pitch_mix > 0.0 {
                     let mono_p = 0.5 * (l + r);
-                    let shifted = self.pitch_shifter.process(mono_p, params.pitch_semitones);
-                    l = shifted;
-                    r = shifted;
+                    let shifted = self.pitch_shifter.process(mono_p, self.pitch_last);
+                    self.pitch_dirty = true;
+                    l += (shifted - l) * self.pitch_mix;
+                    r += (shifted - r) * self.pitch_mix;
+                } else if self.pitch_dirty {
+                    self.pitch_shifter.clear();
+                    self.pitch_dirty = false;
                 }
 
                 // Compact Studio Room Reverb (0 to 100%)
                 let rev = params.reverb_amount.clamp(0.0, 1.0);
                 if rev > 0.01 {
-                    let wet_sig = self.reverb.process(0.5 * (l + r));
+                    // Ease the voice in: an abrupt start comes back as an audible echo
+                    ramp(&mut self.reverb_send, true, fade_step);
+                    let wet_sig = self.reverb.process(0.5 * (l + r) * self.reverb_send);
                     let mix = rev * 0.55;
+                    self.reverb_dirty = true;
                     l = l * (1.0 - mix * 0.4) + wet_sig * mix;
                     r = r * (1.0 - mix * 0.4) + wet_sig * mix;
+                } else if self.reverb_dirty {
+                    self.reverb.clear();
+                    self.reverb_send = 0.0;
+                    self.reverb_dirty = false;
+                }
+
+                if self.bypass_mix > 0.0 {
+                    l += (orig_l - l) * self.bypass_mix;
+                    r += (orig_r - r) * self.bypass_mix;
                 }
             }
+
+            // Mute must silence effect tails too, not only the microphone input
+            self.mute_gain += (mute_target - self.mute_gain) * gain_coeff;
+            if params.muted && self.mute_gain < 1e-4 {
+                self.mute_gain = 0.0;
+            }
+            l *= self.mute_gain;
+            r *= self.mute_gain;
 
             if params.limiter_enabled {
                 // C1-continuous soft-knee limiter (-1.0 dBFS knee, -0.2 dBFS ceiling)
@@ -1414,6 +1651,130 @@ mod tests {
             m.input_rms,
             m.output_rms
         );
+    }
+
+    fn clean_params() -> DspParams {
+        DspParams {
+            low_cut: false,
+            gain_db: 0.0,
+            gate_enabled: false,
+            comp_amount: 0.0,
+            drive_amount: 0.0,
+            bass_body: 0.0,
+            tone_x: 0.0,
+            tone_y: 0.0,
+            limiter_enabled: false,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn mute_silences_reverb_and_pitch_tails() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let live = DspParams { reverb_amount: 1.0, pitch_semitones: 4.0, ..clean_params() };
+        let mut voice = vec![0.4_f32; 9600];
+        proc.process_stereo_block(&mut voice, &live);
+
+        let muted = DspParams { muted: true, ..live.clone() };
+        let mut fade = vec![0.4_f32; 9600];
+        proc.process_stereo_block(&mut fade, &muted);
+        let mut tail = vec![0.4_f32; 9600];
+        assert_eq!(proc.process_stereo_block(&mut tail, &muted).output_peak, 0.0);
+
+        // Unmuting must not replay what was said before muting
+        let mut after = vec![0.0_f32; 9600];
+        assert!(proc.process_stereo_block(&mut after, &live).output_peak < 1e-6);
+    }
+
+    #[test]
+    fn invalid_input_samples_do_not_poison_filters() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        let params = DspParams::default();
+        let mut bad = vec![f32::NAN, f32::INFINITY, 0.1, 0.1];
+        proc.process_stereo_block(&mut bad, &params);
+        let mut ok = vec![0.1_f32; 2048];
+        let m = proc.process_stereo_block(&mut ok, &params);
+        assert!(m.output_rms.is_finite() && ok.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn rnnoise_dry_path_is_delayed_to_match_the_clean_signal() {
+        let mut proc = VoiceProcessor::new(48000.0);
+        // wet = 0 exposes the dry path on its own
+        let params = DspParams { rnnoise_enabled: true, rnnoise_amount: 0.0, ..clean_params() };
+        let mut warmup = vec![0.0_f32; 4800];
+        proc.process_stereo_block(&mut warmup, &params);
+        let mut impulse = vec![0.0_f32; 4800];
+        impulse[0] = 0.5;
+        impulse[1] = 0.5;
+        proc.process_stereo_block(&mut impulse, &params);
+        let at = impulse.chunks(2).position(|f| f[0].abs() > 0.4);
+        assert_eq!(at, Some(960));
+    }
+
+    /// Largest second difference: tiny for a clean sine, large when the waveform is cut.
+    fn roughness(buf: &[f32]) -> f32 {
+        let l: Vec<f32> = buf.chunks(2).map(|f| f[0]).collect();
+        l.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn switching_controls_does_not_click() {
+        let base = DspParams { mono: true, ..clean_params() };
+        let changes: [(&str, DspParams); 8] = [
+            ("EQ", DspParams { eq_bass_db: 12.0, ..base.clone() }),
+            ("Tono", DspParams { tone_x: -1.0, ..base.clone() }),
+            ("Reverb", DspParams { reverb_amount: 1.0, ..base.clone() }),
+            ("Calidez", DspParams { drive_amount: 0.3, ..base.clone() }),
+            ("Radio", DspParams { radio_mode: true, ..base.clone() }),
+            ("Corte grave", DspParams { low_cut: true, ..base.clone() }),
+            ("Supresión", DspParams { rnnoise_enabled: true, rnnoise_amount: 0.0, ..base.clone() }),
+            ("A/B", DspParams { bypass_effects: true, ..base.clone() }),
+        ];
+        for (name, changed) in changes {
+            // A/B is only audible when there is processing to compare against
+            let from = if name == "A/B" {
+                DspParams { eq_bass_db: 12.0, ..base.clone() }
+            } else {
+                base.clone()
+            };
+            let mut proc = VoiceProcessor::new(48000.0);
+            let mut phase = 0usize;
+            let mut joined = Vec::new();
+            // on -> off -> on, switching at the crest of the sine (the worst moment)
+            for params in [&from, &changed, &from, &changed] {
+                let mut buf: Vec<f32> = (0..4800 + 55)
+                    .flat_map(|i| {
+                        let t = (phase + i) as f32 / 48000.0;
+                        let s = (2.0 * PI * 220.0 * t).sin() * 0.1;
+                        [s, s]
+                    })
+                    .collect();
+                phase += 4855;
+                proc.process_stereo_block(&mut buf, params);
+                joined.extend(buf);
+            }
+            // Skip the very first block's start-up transient
+            let worst = roughness(&joined[4000..]);
+            assert!(worst < 0.005, "{name} clicks: {worst}");
+        }
+    }
+
+    #[test]
+    fn warmth_engages_without_a_volume_jump() {
+        let level = |drive: f32| {
+            let mut proc = VoiceProcessor::new(48000.0);
+            let mut buf: Vec<f32> = (0..4800)
+                .flat_map(|i| {
+                    let s = (2.0 * PI * 220.0 * i as f32 / 48000.0).sin() * 0.05;
+                    [s, s]
+                })
+                .collect();
+            let params = DspParams { drive_amount: drive, ..clean_params() };
+            proc.process_stereo_block(&mut buf, &params).output_rms
+        };
+        let jump_db = 20.0 * (level(0.012) / level(0.0)).log10();
+        assert!(jump_db.abs() < 0.3, "jump of {jump_db} dB");
     }
 
     #[test]

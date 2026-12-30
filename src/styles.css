@@ -11,8 +11,8 @@
   --border: #d2d2cd;
   --border-strong: #bebeb8;
   --text: #18191c;
-  --text-muted: #6f7076;
-  --text-soft: #8a8b91;
+  --text-muted: #55565d;
+  --text-soft: #62636a;
   --accent: #2c4fb0;
   --accent-halo: rgba(44, 79, 176, 0.22);
   --accent-text: #ffffff;
@@ -28,9 +28,9 @@
   --dial-bg: #f6f6f4;
   --dial-border: #d4d4cf;
   --needle: #18191c;
-  --danger: #c63838;
+  --danger: #b02a2a;
   --danger-bg: #c63838;
-  --amber: #c77c1e;
+  --amber: #91570a;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
 }
@@ -45,8 +45,8 @@
   --border: #2c2e34;
   --border-strong: #3c3f48;
   --text: #f0f1f4;
-  --text-muted: #91949e;
-  --text-soft: #6f727c;
+  --text-muted: #a2a5ae;
+  --text-soft: #8b8e98;
   --accent: #7494f0;
   --accent-halo: rgba(116, 148, 240, 0.25);
   --accent-text: #10141f;
@@ -451,23 +451,6 @@ body {
   margin: 0 3px;
 }
 
-.win-text-btn {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: 0.8rem;
-  padding: 5px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: color 140ms ease, background-color 140ms ease;
-}
-
-.win-text-btn:hover {
-  color: var(--text);
-  background: var(--surface);
-}
-
 .win-sym-btn {
   width: 26px;
   height: 26px;
@@ -528,38 +511,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.check-update-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 10px;
-  font-family: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: border-color 150ms ease, background-color 150ms ease, transform 100ms ease;
-}
-
-.check-update-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--surface-hover);
-}
-
-.check-update-btn:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.check-update-btn:disabled {
-  opacity: 0.7;
-  cursor: wait;
-}
-
 .update-spinner {
   width: 13px;
   height: 13px;
@@ -592,7 +543,7 @@ body {
   border: 1px solid var(--border-strong);
   border-radius: 12px;
   box-shadow: var(--shadow-pop);
-  z-index: 45;
+  z-index: 90;
   max-width: 390px;
   animation: toastEnter 260ms cubic-bezier(0.22, 1, 0.36, 1);
   transition: opacity 220ms ease, transform 220ms ease;
@@ -963,6 +914,12 @@ body {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin-top: 2px;
+}
+
+.routing-grid .soft-btn {
+  padding-inline: 4px;
+  gap: 7px;
+  white-space: nowrap;
 }
 
 /* Unified Micro-LED Buttons (Option 1) */
@@ -1450,59 +1407,6 @@ body {
   color: var(--text);
 }
 
-.icons-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  padding-top: 4px;
-}
-
-.icon-option-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: all 160ms ease;
-}
-
-.icon-option-card:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.icon-option-card.active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-halo);
-}
-
-.icon-option-card img {
-  width: 56px;
-  height: 56px;
-  border-radius: 11px;
-  flex-shrink: 0;
-}
-
-.icon-opt-name {
-  display: block;
-  font-size: 0.85rem;
-  font-weight: 600;
-  margin-bottom: 2px;
-}
-
-.icon-opt-sub {
-  display: block;
-  font-size: 0.73rem;
-  color: var(--text-muted);
-  line-height: 1.35;
-}
-
 /* RIGHT COLUMN: SALIDA */
 .output-readout-row {
   display: flex;
@@ -1694,10 +1598,8 @@ body.guide-active [data-guide-title]:hover {
 }
 
 .guide-bar {
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 12px;
+  flex-shrink: 0;
+  margin: 0 12px 8px;
   background: var(--surface);
   border: 1px solid var(--accent);
   border-radius: 10px;
@@ -3164,4 +3066,93 @@ input[type='range'].brand-slider:focus-visible {
   font-size: 0.84rem;
   font-weight: 600;
   color: var(--text);
+}
+
+/* Visible keyboard focus everywhere (mouse clicks don't trigger it) */
+button:focus-visible,
+select:focus-visible,
+input:not([type='range']):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sv-content,
+.profiles-items,
+.mixer-sessions-list,
+.sv-chip-grid.running {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.profile-del-btn.confirm {
+  width: auto;
+  padding: 0 8px;
+  font-size: 0.74rem;
+  background: var(--danger-bg);
+  color: #ffffff;
+}
+
+.profile-del-btn.confirm:hover {
+  background: var(--danger-bg);
+  color: #ffffff;
+}
+
+/* The guide bar takes real space, so let the flexible controls give some back */
+body.guide-active .col {
+  padding-block: 10px;
+  gap: 8px;
+}
+
+body.guide-active .input-fader-area {
+  min-height: 120px;
+}
+
+body.guide-active .tone-pad {
+  min-height: 140px;
+}
+
+body.guide-active .bus-faders-row {
+  min-height: 120px;
+}
+
+body.guide-active .bus-fader {
+  min-height: 70px;
+}
+
+/* Lift the toast so it never hides the guide bar */
+body.guide-active .update-toast {
+  bottom: 62px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+.mixer-master-card .mixer-chan-top strong {
+  flex-shrink: 0;
+}
+
+body.guide-active .dyn-col {
+  gap: 6px;
+}
+
+body.guide-active .center-footer {
+  padding-top: 6px;
+}
+
+body.guide-active .eq-knobs-row {
+  padding: 0;
+}
+
+.sv-pane-head-tight {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
 }

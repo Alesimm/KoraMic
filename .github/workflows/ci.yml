@@ -23,12 +23,17 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Install frontend dependencies
         run: npm ci
 
       - name: Build frontend (TypeScript + Vite)
         run: npm run build
+
+      - name: Lint Rust code (warnings fail the build)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Run Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml

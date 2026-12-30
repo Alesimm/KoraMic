@@ -103,6 +103,8 @@ mod win_impl {
     use super::{friendly_name_and_category, AppAudioSession, MixerSnapshot};
     use std::collections::{BTreeMap, HashMap};
     use std::mem::size_of;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
     use windows::core::{Interface, PWSTR};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
@@ -114,13 +116,59 @@ mod win_impl {
         IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
-        STGM_READ,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_MULTITHREADED, STGM_READ,
     };
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
+
+    /// Balances `CoInitializeEx` per call. Declare it before any COM object so it drops last.
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn new() -> Self {
+            // RPC_E_CHANGED_MODE (thread already STA) is usable but must not be uninitialised
+            Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() }
+            }
+        }
+    }
+
+    /// S_OK means system sounds; S_FALSE (also a "success" code) means a normal app.
+    unsafe fn is_system_session(ctrl: &IAudioSessionControl2) -> bool {
+        ctrl.IsSystemSoundsSession().0 == 0
+    }
+
+    /// Process names for the mixer, reused for a few seconds: the UI polls ~9 times a second.
+    fn cached_processes(pids: &[u32]) -> HashMap<u32, String> {
+        static CACHE: Mutex<Option<(Instant, HashMap<u32, String>)>> = Mutex::new(None);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, map)) = cache.as_ref() {
+            if at.elapsed() < Duration::from_secs(3) && pids.iter().all(|p| map.contains_key(p)) {
+                return map.clone();
+            }
+        }
+        let map = running_processes_map();
+        *cache = Some((Instant::now(), map.clone()));
+        map
+    }
+
+    unsafe fn session_pids(enumerator: &IAudioSessionEnumerator) -> Vec<u32> {
+        (0..enumerator.GetCount().unwrap_or(0))
+            .filter_map(|i| enumerator.GetSession(i).ok())
+            .filter_map(|c| c.cast::<IAudioSessionControl2>().ok())
+            .filter_map(|c| c.GetProcessId().ok())
+            .filter(|&pid| pid != 0)
+            .collect()
+    }
 
     unsafe fn pwstr_to_string_and_free(pwstr: PWSTR) -> String {
         if pwstr.is_null() {
@@ -180,7 +228,6 @@ mod win_impl {
     }
 
     unsafe fn resolve_render_device(target_name: Option<&str>) -> Result<(IMMDevice, String), String> {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                 .map_err(|e| format!("Error iniciando audio de Windows: {e}"))?;
@@ -232,6 +279,7 @@ mod win_impl {
 
     pub fn get_mixer_snapshot(device_name: Option<&str>) -> Result<MixerSnapshot, String> {
         unsafe {
+            let _com = ComGuard::new();
             let (dev, resolved_name) = resolve_render_device(device_name)?;
 
             let (master_volume, master_muted) = match dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
@@ -248,8 +296,8 @@ mod win_impl {
                 .unwrap_or(0.0)
                 .clamp(0.0, 1.0);
 
-            let procs = running_processes_map();
             let enumerator = get_session_enumerator(&dev)?;
+            let procs = cached_processes(&session_pids(&enumerator));
             let count = enumerator.GetCount().unwrap_or(0);
 
             let mut grouped: BTreeMap<String, AppAudioSession> = BTreeMap::new();
@@ -268,7 +316,7 @@ mod win_impl {
                     continue;
                 }
 
-                let is_system = ctrl2.IsSystemSoundsSession().is_ok();
+                let is_system = is_system_session(&ctrl2);
                 let pid = ctrl2.GetProcessId().unwrap_or(0);
                 let exe_lower = if is_system || pid == 0 {
                     "system".to_string()
@@ -368,14 +416,15 @@ mod win_impl {
         let vol = volume.clamp(0.0, 1.0);
         let needle = target_id.trim().to_lowercase();
         unsafe {
+            let _com = ComGuard::new();
             let (dev, _) = resolve_render_device(device_name)?;
-            let procs = running_processes_map();
             let enumerator = get_session_enumerator(&dev)?;
+            let procs = cached_processes(&session_pids(&enumerator));
             let count = enumerator.GetCount().unwrap_or(0);
             for i in 0..count {
                 let Ok(ctrl) = enumerator.GetSession(i) else { continue };
                 let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
-                let is_system = ctrl2.IsSystemSoundsSession().is_ok();
+                let is_system = is_system_session(&ctrl2);
                 let pid = ctrl2.GetProcessId().unwrap_or(0);
                 let id = if is_system || pid == 0 {
                     "system".to_string()
@@ -402,14 +451,15 @@ mod win_impl {
     ) -> Result<(), String> {
         let needle = target_id.trim().to_lowercase();
         unsafe {
+            let _com = ComGuard::new();
             let (dev, _) = resolve_render_device(device_name)?;
-            let procs = running_processes_map();
             let enumerator = get_session_enumerator(&dev)?;
+            let procs = cached_processes(&session_pids(&enumerator));
             let count = enumerator.GetCount().unwrap_or(0);
             for i in 0..count {
                 let Ok(ctrl) = enumerator.GetSession(i) else { continue };
                 let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
-                let is_system = ctrl2.IsSystemSoundsSession().is_ok();
+                let is_system = is_system_session(&ctrl2);
                 let pid = ctrl2.GetProcessId().unwrap_or(0);
                 let id = if is_system || pid == 0 {
                     "system".to_string()
@@ -435,6 +485,7 @@ mod win_impl {
         muted: Option<bool>,
     ) -> Result<(), String> {
         unsafe {
+            let _com = ComGuard::new();
             let (dev, _) = resolve_render_device(device_name)?;
             let ep: IAudioEndpointVolume = dev
                 .Activate(CLSCTX_ALL, None)
@@ -453,6 +504,7 @@ mod win_impl {
 
     pub fn reset_all_sessions(device_name: Option<&str>) -> Result<MixerSnapshot, String> {
         unsafe {
+            let _com = ComGuard::new();
             let (dev, _) = resolve_render_device(device_name)?;
             let enumerator = get_session_enumerator(&dev)?;
             let count = enumerator.GetCount().unwrap_or(0);

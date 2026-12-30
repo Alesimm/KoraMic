@@ -102,6 +102,7 @@ interface UpdateCheckResult {
   updateAvailable: boolean;
   releaseUrl: string;
   downloadUrl: string | null;
+  sha256: string | null;
   notes: string;
 }
 
@@ -338,6 +339,10 @@ const vuSegEls: HTMLDivElement[] = [];
 let currentSettings: AppSettings;
 let pendingUpdate: UpdateCheckResult | null = null;
 let toastHideTimer: number | null = null;
+let toastCloseTimer: number | null = null;
+let settingsCloseTimer: number | null = null;
+let dismissedUpdate = '';
+const MIXER_DEVICE_KEY = 'koramic.mixerDevice';
 let effectsBypassed = false;
 let activeTab = 'eq';
 let mixerPollTimer: number | null = null;
@@ -401,15 +406,20 @@ function updateVuLeds(db: number) {
   }
 }
 
+function setSegment(btn: HTMLButtonElement, active: boolean) {
+  btn.classList.toggle('active', active);
+  btn.setAttribute('aria-pressed', String(active));
+}
+
 function applyThemeAndPrefs() {
   const theme = currentSettings.theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', theme);
-  btnThemeLight.classList.toggle('active', theme === 'light');
-  btnThemeDark.classList.toggle('active', theme === 'dark');
+  setSegment(btnThemeLight, theme === 'light');
+  setSegment(btnThemeDark, theme === 'dark');
 
   const winSize = currentSettings.windowSize || 'normal';
   document.querySelectorAll<HTMLButtonElement>('[data-win-size]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.winSize === winSize);
+    setSegment(btn, btn.dataset.winSize === winSize);
   });
 
   const guide = currentSettings.guideMode;
@@ -886,7 +896,10 @@ window.addEventListener(
 
 function setSettingsTab(tab: string) {
   document.querySelectorAll<HTMLButtonElement>('[data-sv-tab]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.svTab === tab);
+    const active = b.dataset.svTab === tab;
+    b.classList.toggle('active', active);
+    if (active) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
   });
   document.querySelectorAll<HTMLElement>('[data-sv-pane]').forEach((p) => {
     p.classList.toggle('active', p.dataset.svPane === tab);
@@ -904,10 +917,19 @@ function openSettingsView(initialTab = 'general') {
   updateAudioSummary();
   renderAutoProfileRules();
   renderQuickAppChips();
+  if (settingsCloseTimer) window.clearTimeout(settingsCloseTimer);
   settingsView.classList.remove('closing');
   settingsView.hidden = false;
   btnSettings.setAttribute('aria-expanded', 'true');
   setSettingsTab(initialTab);
+  setConsoleInert(true);
+  btnSettingsBack.focus();
+}
+
+function setConsoleInert(inert: boolean) {
+  document.querySelectorAll<HTMLElement>('.topbar, .workspace').forEach((n) => {
+    n.inert = inert;
+  });
 }
 
 function closeSettingsView() {
@@ -915,7 +937,9 @@ function closeSettingsView() {
   if (settingsView.hidden) return;
   settingsView.classList.add('closing');
   btnSettings.setAttribute('aria-expanded', 'false');
-  window.setTimeout(() => {
+  setConsoleInert(false);
+  btnSettings.focus();
+  settingsCloseTimer = window.setTimeout(() => {
     settingsView.hidden = true;
     settingsView.classList.remove('closing');
   }, 180);
@@ -960,11 +984,11 @@ function setKnobVisual(
       const dist = Math.abs(norm - center);
       const arcLen = Math.max(3.5, dist * 155.5);
       const offset = norm >= center ? -(center * 155.5) : -(norm * 155.5);
-      arc.setAttribute('stroke-dasharray', `${arcLen.toFixed(1)} 207.4`);
+      arc.style.strokeDasharray = `${arcLen.toFixed(1)} 207.4`;
       arc.setAttribute('stroke-dashoffset', `${offset.toFixed(1)}`);
     } else {
       arc.setAttribute('stroke-dashoffset', '0');
-      arc.setAttribute('stroke-dasharray', `${(norm * 155.5).toFixed(1)} 207.4`);
+      arc.style.strokeDasharray = `${(norm * 155.5).toFixed(1)} 207.4`;
     }
   }
   if (cap) {
@@ -974,6 +998,9 @@ function setKnobVisual(
   if (valEl) {
     valEl.textContent = labelText;
   }
+  const slider = cap?.parentElement;
+  slider?.setAttribute('aria-valuenow', String(Number(value.toFixed(2))));
+  slider?.setAttribute('aria-valuetext', labelText);
 }
 
 function setFaderVisual(
@@ -988,12 +1015,49 @@ function setFaderVisual(
   el<HTMLDivElement>(`fill-${id}`).style.height = `${pct}%`;
   el<HTMLDivElement>(`thumb-${id}`).style.bottom = `${pct}%`;
   readoutEl.innerHTML = `${fmtNum(value, 1)}<span>dB</span>`;
+  const track = el<HTMLDivElement>(`fader-${id}`);
+  track.setAttribute('aria-valuenow', String(Number(value.toFixed(1))));
+  track.setAttribute('aria-valuetext', `${fmtNum(value, 1)} dB`);
 }
 
 function updateToneVisual(x: number, y: number) {
   toneKnob.style.left = `${((x + 1) / 2) * 100}%`;
   toneKnob.style.top = `${((1 - y) / 2) * 100}%`;
   toneReadout.textContent = `${fmtNum(x, 2)} / ${fmtNum(y, 2)}`;
+  tonePad.setAttribute(
+    'aria-label',
+    `Tono: calidez a brillo ${fmtNum(x, 2)}, suave a presencia ${fmtNum(y, 2)}. Usa las flechas.`
+  );
+}
+
+function applyProfiles(res: ProfilesUpdatePayload) {
+  currentSettings.profiles = res.profiles;
+  currentSettings.activePreset = res.activePreset;
+  const ids = new Set(res.profiles.map((p) => p.id));
+  for (const id of Object.keys(currentSettings.profileHotkeys ?? {})) {
+    if (!ids.has(id)) delete currentSettings.profileHotkeys![id];
+  }
+  // Mirror the backend: rules that pointed to a deleted profile are switched off
+  for (const rule of currentSettings.autoProfileRules ?? []) {
+    if (!ids.has(rule.profileId)) rule.enabled = false;
+  }
+  if (!ids.has(currentSettings.autoProfileBaseProfile ?? '')) {
+    currentSettings.autoProfileBaseProfile = null;
+  }
+  const active = res.profiles.find((p) => p.id === res.activePreset);
+  if (active) {
+    const d = currentSettings.dsp;
+    currentSettings.dsp = {
+      ...active.dsp,
+      muted: d.muted,
+      busBEnabled: d.busBEnabled,
+      busAGainDb: d.busAGainDb,
+      busBGainDb: d.busBGainDb,
+    };
+  }
+  renderAllControls();
+  renderHotkeyButtons();
+  renderAutoBaseSelect();
 }
 
 function renderProfilesDropdown() {
@@ -1024,15 +1088,24 @@ function renderProfilesDropdown() {
     delBtn.textContent = '×';
     delBtn.title = `Eliminar perfil "${p.name}"`;
     delBtn.disabled = currentSettings.profiles.length <= 1;
+    delBtn.setAttribute('aria-label', delBtn.title);
     delBtn.addEventListener('click', async (ev) => {
       ev.stopPropagation();
+      if (!delBtn.classList.contains('confirm')) {
+        delBtn.classList.add('confirm');
+        delBtn.textContent = '¿Borrar?';
+        delBtn.setAttribute('aria-label', `Confirmar: eliminar perfil ${p.name}`);
+        window.setTimeout(() => {
+          delBtn.classList.remove('confirm');
+          delBtn.textContent = '×';
+          delBtn.setAttribute('aria-label', delBtn.title);
+        }, 3000);
+        return;
+      }
       try {
-        const res = await invoke<ProfilesUpdatePayload>('delete_profile', { presetId: p.id });
-        currentSettings.profiles = res.profiles;
-        currentSettings.activePreset = res.activePreset;
-        renderProfilesDropdown();
-      } catch {
-        // Ignore if last profile
+        applyProfiles(await invoke<ProfilesUpdatePayload>('delete_profile', { presetId: p.id }));
+      } catch (err) {
+        showUpdateToast('Aviso', String(err), false, 3200);
       }
     });
 
@@ -1067,11 +1140,19 @@ function setMixerPolling(enabled: boolean) {
   }
 }
 
+function setText(node: Element, text: string) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function setMuteButton(btn: HTMLButtonElement, muted: boolean) {
+  btn.setAttribute('aria-pressed', String(muted));
+  setText(btn, muted ? '🔇' : '🔊');
+}
+
 function renderMixerSnapshot(snap: MixerSnapshot) {
-  mixerMasterDevLabel.textContent = snap.deviceName || 'Predeterminado';
+  setText(mixerMasterDevLabel, snap.deviceName || 'Predeterminado');
   const masterPct = Math.round(snap.masterVolume * 100);
-  btnMixerMasterMute.setAttribute('aria-pressed', String(snap.masterMuted));
-  btnMixerMasterMute.textContent = snap.masterMuted ? '🔇' : '🔊';
+  setMuteButton(btnMixerMasterMute, snap.masterMuted);
   meterMixerMaster.style.width = `${Math.round(snap.masterPeak * 100)}%`;
 
   if (activeMixerDragId !== '__master__') {
@@ -1117,10 +1198,10 @@ function renderMixerSnapshot(snap: MixerSnapshot) {
       muteBtn.type = 'button';
       muteBtn.className = 'mixer-mute-btn';
       muteBtn.title = `Silenciar ${sess.displayName}`;
+      muteBtn.setAttribute('aria-label', muteBtn.title);
       muteBtn.addEventListener('click', () => {
         const nextMuted = muteBtn.getAttribute('aria-pressed') !== 'true';
-        muteBtn.setAttribute('aria-pressed', String(nextMuted));
-        muteBtn.textContent = nextMuted ? '🔇' : '🔊';
+        setMuteButton(muteBtn, nextMuted);
         card!.classList.toggle('muted', nextMuted);
         void invoke('set_app_session_mute', {
           deviceName: selMixerDevice.value || null,
@@ -1206,8 +1287,7 @@ function renderMixerSnapshot(snap: MixerSnapshot) {
 
     card.classList.toggle('muted', sess.muted);
     const muteBtn = card.querySelector<HTMLButtonElement>('.mixer-mute-btn')!;
-    muteBtn.setAttribute('aria-pressed', String(sess.muted));
-    muteBtn.textContent = sess.muted ? '🔇' : '🔊';
+    setMuteButton(muteBtn, sess.muted);
 
     const peakFill = card.querySelector<HTMLDivElement>('.mixer-peak-fill')!;
     peakFill.style.width = `${Math.round(sess.peak * 100)}%`;
@@ -1218,7 +1298,7 @@ function renderMixerSnapshot(snap: MixerSnapshot) {
       slider.setAttribute('aria-valuetext', `${pct} %`);
       syncSliderVars(slider);
       const pctEl = card.querySelector<HTMLSpanElement>('.mixer-pct')!;
-      pctEl.textContent = `${pct} %`;
+      setText(pctEl, `${pct} %`);
     }
   });
 }
@@ -1283,6 +1363,16 @@ function renderAllControls() {
   renderProfilesDropdown();
 }
 
+function selectDevice(sel: HTMLSelectElement, name: string) {
+  if (name && !Array.from(sel.options).some((o) => o.value === name)) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = `${name} (desconectado)`;
+    sel.appendChild(opt);
+  }
+  sel.value = name;
+}
+
 function populateDeviceSelects(devices: DeviceList) {
   selInput.innerHTML = '';
   const defIn = document.createElement('option');
@@ -1295,7 +1385,7 @@ function populateDeviceSelects(devices: DeviceList) {
     opt.textContent = d.name;
     selInput.appendChild(opt);
   }
-  selInput.value = currentSettings.inputDevice;
+  selectDevice(selInput, currentSettings.inputDevice);
 
   const fillOut = (sel: HTMLSelectElement, allowNone: boolean, current: string) => {
     sel.innerHTML = '';
@@ -1315,14 +1405,14 @@ function populateDeviceSelects(devices: DeviceList) {
       opt.textContent = d.isVirtual ? `${d.name} (Virtual)` : d.name;
       sel.appendChild(opt);
     }
-    sel.value = current;
+    selectDevice(sel, current);
   };
 
   fillOut(selMainOut, true, currentSettings.mainOutputDevice);
   fillOut(selMonOut, false, currentSettings.monitorOutputDevice);
 
   // Mirror physical outputs to System Mixer device selector
-  const prevMixerDev = selMixerDevice.value;
+  const prevMixerDev = selMixerDevice.value || localStorage.getItem(MIXER_DEVICE_KEY) || '';
   selMixerDevice.innerHTML = '';
   const defMix = document.createElement('option');
   defMix.value = 'default';
@@ -1342,11 +1432,11 @@ function populateDeviceSelects(devices: DeviceList) {
 
   // Keep onboarding wizard selects mirrored
   onbInput.innerHTML = selInput.innerHTML;
-  onbInput.value = currentSettings.inputDevice;
+  onbInput.value = selInput.value;
   onbMonOut.innerHTML = selMonOut.innerHTML;
-  onbMonOut.value = currentSettings.monitorOutputDevice;
+  onbMonOut.value = selMonOut.value;
   onbMainOut.innerHTML = selMainOut.innerHTML;
-  onbMainOut.value = currentSettings.mainOutputDevice;
+  onbMainOut.value = selMainOut.value;
 }
 
 function renderOnboardingProfiles() {
@@ -1388,12 +1478,15 @@ function openOnboarding() {
   onboardingOverlay.classList.remove('closing');
   onboardingOverlay.hidden = false;
   setOnboardingStep(1);
+  setConsoleInert(true);
+  btnOnbNext.focus();
 }
 
 function finishOnboarding() {
   currentSettings.onboardingCompleted = true;
   void invoke('complete_onboarding');
   onboardingOverlay.classList.add('closing');
+  setConsoleInert(false);
   window.setTimeout(() => {
     onboardingOverlay.hidden = true;
     onboardingOverlay.classList.remove('closing');
@@ -1475,6 +1568,10 @@ function wireRotaryKnobs() {
 
     wrap.tabIndex = 0;
     wrap.setAttribute('role', 'slider');
+    wrap.setAttribute(
+      'aria-label',
+      wrap.parentElement?.querySelector('.knob-label')?.textContent ?? key
+    );
     wrap.setAttribute('aria-valuemin', String(min));
     wrap.setAttribute('aria-valuemax', String(max));
     wrap.setAttribute('aria-valuenow', String(Number(getters[key]().toFixed(2))));
@@ -1494,7 +1591,7 @@ function wireRotaryKnobs() {
       renderAllControls();
       pushDspLive();
     });
-    wrap.addEventListener('pointerup', () => { dragging = false; });
+    wrap.addEventListener('lostpointercapture', () => { dragging = false; });
     wrap.addEventListener(
       'wheel',
       (ev) => {
@@ -1550,6 +1647,8 @@ function wireVerticalFader(trackId: string, getVal: () => number, setVal: (v: nu
 
   track.tabIndex = 0;
   track.setAttribute('role', 'slider');
+  track.setAttribute('aria-label', track.dataset.guideTitle ?? trackId);
+  track.setAttribute('aria-orientation', 'vertical');
   track.setAttribute('aria-valuemin', String(min));
   track.setAttribute('aria-valuemax', String(max));
   track.setAttribute('aria-valuenow', String(Number(getVal().toFixed(1))));
@@ -1572,7 +1671,7 @@ function wireVerticalFader(trackId: string, getVal: () => number, setVal: (v: nu
   track.addEventListener('pointermove', (ev) => {
     if (dragging) updateY(ev.clientY);
   });
-  track.addEventListener('pointerup', () => { dragging = false; });
+  track.addEventListener('lostpointercapture', () => { dragging = false; });
   track.addEventListener(
     'wheel',
     (ev) => {
@@ -1629,7 +1728,7 @@ function wireGuideMode() {
 function hideUpdateToast() {
   if (updateToast.hidden) return;
   updateToast.classList.add('closing');
-  window.setTimeout(() => {
+  toastCloseTimer = window.setTimeout(() => {
     updateToast.hidden = true;
     updateToast.classList.remove('closing');
   }, 200);
@@ -1640,6 +1739,7 @@ function showUpdateToast(title: string, sub: string, hasUpdate: boolean, autoHid
     window.clearTimeout(toastHideTimer);
     toastHideTimer = null;
   }
+  if (toastCloseTimer) window.clearTimeout(toastCloseTimer);
   updateToastTitle.textContent = title;
   updateToastSub.textContent = sub;
   updateToast.classList.toggle('has-update', hasUpdate);
@@ -1666,11 +1766,14 @@ async function runUpdateCheck(manual: boolean) {
     if (res.updateAvailable) {
       pendingUpdate = res;
       updateStatusInline.textContent = `Nueva versión v${res.latestVersion} disponible`;
-      showUpdateToast(
-        `Nueva versión v${res.latestVersion}`,
-        'Hay mejoras listas para Kora Mic',
-        true
-      );
+      // Background checks don't nag again about a version the user already dismissed
+      if (manual || res.latestVersion !== dismissedUpdate) {
+        showUpdateToast(
+          `Nueva versión v${res.latestVersion}`,
+          'Hay mejoras listas para Kora Mic',
+          true
+        );
+      }
     } else {
       pendingUpdate = null;
       updateStatusInline.textContent = `Al día · v${res.currentVersion}`;
@@ -1713,18 +1816,12 @@ function wireEvents() {
     ev.preventDefault();
     const name = inputProfileName.value.trim();
     if (!name) return;
-    const res = await invoke<ProfilesUpdatePayload>('create_profile', { name });
-    currentSettings.profiles = res.profiles;
-    currentSettings.activePreset = res.activePreset;
+    applyProfiles(await invoke<ProfilesUpdatePayload>('create_profile', { name }));
     inputProfileName.value = '';
-    renderProfilesDropdown();
   });
 
   btnResetProfiles.addEventListener('click', async () => {
-    const res = await invoke<ProfilesUpdatePayload>('reset_default_profiles');
-    currentSettings.profiles = res.profiles;
-    currentSettings.activePreset = res.activePreset;
-    renderProfilesDropdown();
+    applyProfiles(await invoke<ProfilesUpdatePayload>('reset_default_profiles'));
   });
 
   btnExportProfile.addEventListener('click', async () => {
@@ -1751,16 +1848,7 @@ function wireEvents() {
     if (!file) return;
     try {
       const rawJson = await file.text();
-      const res = await invoke<ProfilesUpdatePayload>('import_profile_json', { rawJson });
-      currentSettings.profiles = res.profiles;
-      currentSettings.activePreset = res.activePreset;
-      const imported = res.profiles.find((p) => p.id === res.activePreset);
-      if (imported) {
-        currentSettings.dsp = imported.dsp;
-      }
-      renderAllControls();
-      renderHotkeyButtons();
-      renderAutoBaseSelect();
+      applyProfiles(await invoke<ProfilesUpdatePayload>('import_profile_json', { rawJson }));
       closeProfilesPanel();
     } catch (err) {
       showUpdateToast('Error al importar perfil', String(err), false, 3600);
@@ -1932,7 +2020,10 @@ function wireEvents() {
 
   // Updater controls
   btnCheckUpdates.addEventListener('click', () => void runUpdateCheck(true));
-  btnDismissUpdate.addEventListener('click', () => hideUpdateToast());
+  btnDismissUpdate.addEventListener('click', () => {
+    if (!btnInstallUpdate.hidden && pendingUpdate) dismissedUpdate = pendingUpdate.latestVersion;
+    hideUpdateToast();
+  });
   btnInstallUpdate.addEventListener('click', async () => {
     if (!pendingUpdate) return;
     btnInstallUpdate.disabled = true;
@@ -1941,8 +2032,13 @@ function wireEvents() {
     try {
       await invoke('install_update', {
         downloadUrl: pendingUpdate.downloadUrl,
+        sha256: pendingUpdate.sha256,
         releaseUrl: pendingUpdate.releaseUrl,
       });
+      // Still running: the release page was opened instead of updating in place
+      btnInstallUpdate.disabled = false;
+      btnInstallUpdate.textContent = 'Actualizar';
+      updateToastSub.textContent = 'Descárgala desde la página que se ha abierto';
     } catch (err) {
       btnInstallUpdate.disabled = false;
       btnInstallUpdate.textContent = 'Actualizar';
@@ -1986,7 +2082,10 @@ function wireEvents() {
   });
 
   // System Mixer controls
-  selMixerDevice.addEventListener('change', () => void refreshSystemMixer());
+  selMixerDevice.addEventListener('change', () => {
+    localStorage.setItem(MIXER_DEVICE_KEY, selMixerDevice.value);
+    void refreshSystemMixer();
+  });
   btnMixerReset.addEventListener('click', async () => {
     try {
       const snap = await invoke<MixerSnapshot>('reset_mixer_volumes', {
@@ -2003,8 +2102,7 @@ function wireEvents() {
   });
   btnMixerMasterMute.addEventListener('click', () => {
     const nextMuted = btnMixerMasterMute.getAttribute('aria-pressed') !== 'true';
-    btnMixerMasterMute.setAttribute('aria-pressed', String(nextMuted));
-    btnMixerMasterMute.textContent = nextMuted ? '🔇' : '🔊';
+    setMuteButton(btnMixerMasterMute, nextMuted);
     void invoke('set_master_output_volume', {
       deviceName: selMixerDevice.value || null,
       volume: null,
@@ -2058,7 +2156,9 @@ function wireEvents() {
   });
 
   btnVoiceTest.addEventListener('click', () => {
-    void invoke('start_voice_test');
+    invoke('start_voice_test').catch((err) =>
+      showUpdateToast('Prueba no disponible', String(err), false, 3200)
+    );
   });
 
   btnAbBypass.addEventListener('click', () => {
@@ -2123,7 +2223,7 @@ function wireEvents() {
     setPad(ev);
   });
   tonePad.addEventListener('pointermove', (ev) => { if (draggingPad) setPad(ev); });
-  tonePad.addEventListener('pointerup', () => { draggingPad = false; });
+  tonePad.addEventListener('lostpointercapture', () => { draggingPad = false; });
   tonePad.addEventListener('dblclick', () => {
     currentSettings.dsp.toneX = 0;
     currentSettings.dsp.toneY = 0;
@@ -2271,6 +2371,11 @@ async function bootstrap() {
   await listen<{ title: string; subtitle: string }>('hotkey-toast', (event) => {
     showUpdateToast(event.payload.title, event.payload.subtitle, false, 2200);
   });
+
+  const wake = new URLSearchParams(window.location.search).get('wake') === '1';
+  if (wake || initial.devices.inputs.length === 0) {
+    populateDeviceSelects(await invoke<DeviceList>('refresh_devices'));
+  }
 }
 
 void bootstrap();

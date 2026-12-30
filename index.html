@@ -44,7 +44,7 @@
           <div id="profiles-dropdown" class="profiles-panel" hidden>
             <div class="profiles-panel-head">
               <span>Tus perfiles</span>
-              <button id="btn-reset-profiles" type="button" class="link-reset-btn" title="Restaurar los 5 perfiles predeterminados">Restaurar base</button>
+              <button id="btn-reset-profiles" type="button" class="link-reset-btn" title="Restaurar los 5 perfiles predeterminados (conserva los tuyos)">Restaurar base</button>
             </div>
             <div id="profiles-list" class="profiles-items"></div>
             <div class="settings-divider"></div>
@@ -195,11 +195,11 @@
               type="button"
               class="soft-btn led-btn"
               aria-pressed="true"
-              data-guide-title="HPF (Filtro anti-retumbo)"
+              data-guide-title="Corte grave (anti-retumbo)"
               data-guide-desc="Elimina vibraciones graves molestas del escritorio, ventiladores o golpes en el micrófono."
             >
               <span class="btn-led"></span>
-              <span>HPF</span>
+              <span>Corte grave</span>
             </button>
           </div>
 
@@ -370,8 +370,7 @@
                 >
                   <span class="switch-label">Supresión IA</span>
                   <div class="switch-right">
-                    <span class="switch-meta">RNNoise</span>
-                    <button id="btn-rnnoise-toggle" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                    <button id="btn-rnnoise-toggle" type="button" aria-label="Supresión IA" class="ios-switch" role="switch" aria-checked="false"></button>
                   </div>
                 </div>
                 <div class="rnnoise-extra" id="rnnoise-extra">
@@ -385,7 +384,7 @@
                   data-guide-desc="Silencia automáticamente el ruido de fondo cuando dejas de hablar."
                 >
                   <span class="switch-label">Noise gate</span>
-                  <button id="btn-gate-toggle" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                  <button id="btn-gate-toggle" type="button" aria-label="Noise gate" class="ios-switch" role="switch" aria-checked="true"></button>
                 </div>
 
                 <div
@@ -395,8 +394,8 @@
                 >
                   <span class="switch-label">Limitador</span>
                   <div class="switch-right">
-                    <span class="switch-meta">−0.5 dB</span>
-                    <button id="btn-limiter-toggle" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                    <span class="switch-meta">−0.2 dB</span>
+                    <button id="btn-limiter-toggle" type="button" aria-label="Limitador" class="ios-switch" role="switch" aria-checked="true"></button>
                   </div>
                 </div>
               </div>
@@ -530,7 +529,7 @@
                   <span class="switch-label">Modo Radio / Comms</span>
                   <p class="lab-sub">Filtro de banda estrecha estilo comunicación de radio</p>
                 </div>
-                <button id="btn-radio-toggle" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                <button id="btn-radio-toggle" type="button" aria-label="Modo Radio" class="ios-switch" role="switch" aria-checked="false"></button>
               </div>
             </div>
 
@@ -568,7 +567,7 @@
               data-guide-title="Volumen maestro de Windows"
               data-guide-desc="Controla el volumen general del dispositivo de salida seleccionado y muestra su nivel en vivo."
             >
-              <button id="btn-mixer-master-mute" type="button" class="mixer-mute-btn" aria-pressed="false" title="Silenciar salida principal">
+              <button id="btn-mixer-master-mute" type="button" class="mixer-mute-btn" aria-pressed="false" title="Silenciar salida principal" aria-label="Silenciar salida principal">
                 🔊
               </button>
               <div class="mixer-chan-body">
@@ -586,7 +585,7 @@
               <span id="val-mixer-master" class="mixer-pct">100 %</span>
             </div>
 
-            <div id="mixer-sessions-list" class="mixer-sessions-list" aria-live="polite"></div>
+            <div id="mixer-sessions-list" class="mixer-sessions-list" aria-label="Volumen por aplicación"></div>
           </div>
         </section>
 
@@ -598,7 +597,7 @@
           </div>
 
           <div class="output-readout-row">
-            <span id="zone-badge" class="level-pill zone-silent">Nivel bajo</span>
+            <span id="zone-badge" class="level-pill zone-silent">Silencio</span>
             <button id="btn-reset-clip" type="button" class="clip-pill" hidden>Saturando ×</button>
             <span id="db-readout" class="output-db">−96.0 dB</span>
           </div>
@@ -756,7 +755,7 @@
             <div class="sv-sidebar-foot">
               <div class="sv-meta-row">
                 <span>Kora Mic</span>
-                <span id="sv-sidebar-version" class="version-tag">v1.1.0</span>
+                <span id="sv-sidebar-version" class="version-tag">v1.2.0</span>
               </div>
               <button id="btn-quit-app" type="button" class="sv-quit-btn">Salir por completo</button>
             </div>
@@ -803,7 +802,7 @@
                     <span class="sv-row-title">Modo Guía</span>
                     <span class="sv-row-sub">Muestra una explicación clara de cada control al pasar el ratón.</span>
                   </div>
-                  <button id="sw-guide" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                  <button id="sw-guide" type="button" aria-label="Modo Guía" class="ios-switch" role="switch" aria-checked="false"></button>
                 </div>
 
                 <div class="sv-divider"></div>
@@ -813,7 +812,7 @@
                     <span class="sv-row-title">Cerrar a la bandeja</span>
                     <span class="sv-row-sub">Al cerrar la ventana, tu voz sigue procesándose con mínimo consumo.</span>
                   </div>
-                  <button id="sw-close-tray" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                  <button id="sw-close-tray" type="button" aria-label="Cerrar a la bandeja" class="ios-switch" role="switch" aria-checked="true"></button>
                 </div>
 
                 <div class="sv-divider"></div>
@@ -823,7 +822,7 @@
                     <span class="sv-row-title">Iniciar con Windows</span>
                     <span class="sv-row-sub">Abre Kora Mic automáticamente al encender tu PC.</span>
                   </div>
-                  <button id="sw-startup" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                  <button id="sw-startup" type="button" aria-label="Iniciar con Windows" class="ios-switch" role="switch" aria-checked="false"></button>
                 </div>
               </div>
 
@@ -876,7 +875,7 @@
                 <div class="sv-row">
                   <div>
                     <span class="sv-row-title">Panel de sonido de Windows</span>
-                    <span class="sv-row-sub">Abre la configuración clásica de Windows (mmsys.cpl) para revisar nombres o niveles del sistema.</span>
+                    <span class="sv-row-sub">Abre el panel clásico de Windows para revisar nombres o niveles del sistema.</span>
                   </div>
                   <button id="btn-sound-panel" type="button" class="sv-btn primary">Abrir panel</button>
                 </div>
@@ -886,7 +885,7 @@
                 <div class="sv-row">
                   <div>
                     <span class="sv-row-title">Carpeta de configuración</span>
-                    <span class="sv-row-sub">Abre la carpeta donde se guarda settings.json y tus perfiles.</span>
+                    <span class="sv-row-sub">Abre la carpeta donde se guardan tus ajustes y perfiles.</span>
                   </div>
                   <button id="btn-open-config-dir" type="button" class="sv-btn">Abrir carpeta</button>
                 </div>
@@ -904,9 +903,9 @@
                 <div class="sv-row">
                   <div>
                     <span class="sv-row-title">Activar atajos globales</span>
-                    <span class="sv-row-sub">Funcionan incluso dentro de juegos en pantalla completa (API nativa de Windows).</span>
+                    <span class="sv-row-sub">Funcionan incluso dentro de juegos en pantalla completa.</span>
                   </div>
-                  <button id="sw-hotkeys" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                  <button id="sw-hotkeys" type="button" aria-label="Activar atajos globales" class="ios-switch" role="switch" aria-checked="true"></button>
                 </div>
               </div>
 
@@ -944,7 +943,7 @@
               </div>
 
               <div class="sv-card" id="hk-profiles-card">
-                <div class="sv-pane-head" style="margin-bottom: 6px;">
+                <div class="sv-pane-head sv-pane-head-tight">
                   <span class="sv-row-title">Atajos directos por perfil</span>
                   <span class="sv-row-sub">Activa un perfil concreto con una sola pulsación.</span>
                 </div>
@@ -968,7 +967,7 @@
                     <span class="sv-row-title">Activar detección automática</span>
                     <span class="sv-row-sub">Desactivado por defecto. Solo observa procesos mientras este interruptor esté encendido.</span>
                   </div>
-                  <button id="sw-auto-profile" type="button" class="ios-switch" role="switch" aria-checked="false"></button>
+                  <button id="sw-auto-profile" type="button" aria-label="Activar detección automática" class="ios-switch" role="switch" aria-checked="false"></button>
                 </div>
 
                 <div class="sv-divider"></div>
@@ -978,7 +977,7 @@
                     <span class="sv-row-title">Volver al perfil base al cerrar la app</span>
                     <span class="sv-row-sub">Restaura automáticamente tu perfil anterior o el que elijas aquí.</span>
                   </div>
-                  <button id="sw-auto-revert" type="button" class="ios-switch" role="switch" aria-checked="true"></button>
+                  <button id="sw-auto-revert" type="button" aria-label="Volver al perfil base" class="ios-switch" role="switch" aria-checked="true"></button>
                 </div>
 
                 <div class="sv-row">
@@ -1032,7 +1031,7 @@
                   <div>
                     <div class="sv-inline-title">
                       <span class="sv-row-title">Versión instalada</span>
-                      <span id="app-version-label" class="version-tag">v1.1.0</span>
+                      <span id="app-version-label" class="version-tag">v1.2.0</span>
                     </div>
                     <span id="update-status-inline" class="sv-row-sub">Comprobación automática cada 30 minutos</span>
                   </div>

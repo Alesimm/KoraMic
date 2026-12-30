@@ -71,6 +71,12 @@ pub struct AtomicMeters {
     pub voice_test_progress: AtomicU32,
 }
 
+impl Default for AtomicMeters {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AtomicMeters {
     pub fn new() -> Self {
         Self {
@@ -260,6 +266,10 @@ pub struct AudioEngine {
     calibrating: Arc<AtomicBool>,
     calib_samples: Arc<Mutex<Vec<f32>>>,
     voice_test_buf: Arc<Mutex<VoiceTestState>>,
+    // Serialises restarts coming from the UI, the boot thread and the watchdog
+    routing: Mutex<()>,
+    // Configured devices that were not available on the last start: (name, is_input)
+    missing: Mutex<Vec<(String, bool)>>,
 }
 
 // `cpal::Stream` on Windows contains raw pointers (`*mut ()`) that are safe to drop from the
@@ -275,13 +285,15 @@ impl AudioEngine {
             streams: Mutex::new(None),
             status_message: Mutex::new("Motor listo".to_string()),
             calibrating: Arc::new(AtomicBool::new(false)),
-            calib_samples: Arc::new(Mutex::new(Vec::with_capacity(512))),
+            calib_samples: Arc::new(Mutex::new(Vec::with_capacity(4096))),
             voice_test_buf: Arc::new(Mutex::new(VoiceTestState {
                 samples: Vec::new(),
                 max_samples: 48000 * 2 * 5,
                 play_pos: 0,
                 prev_mon_enabled: false,
             })),
+            routing: Mutex::new(()),
+            missing: Mutex::new(Vec::new()),
         }
     }
 
@@ -293,6 +305,20 @@ impl AudioEngine {
 
     pub fn has_stream_error(&self) -> bool {
         self.meters.stream_error.load(Ordering::Relaxed)
+    }
+
+    /// True when a device that was missing on the last start is plugged in again.
+    /// Only enumerates devices while something is actually missing.
+    pub fn missing_device_returned(&self) -> bool {
+        let missing = self.missing.lock().clone();
+        if missing.is_empty() {
+            return false;
+        }
+        let devs = list_devices();
+        missing.iter().any(|(name, is_input)| {
+            let list = if *is_input { &devs.inputs } else { &devs.outputs };
+            list.iter().any(|d| &d.name == name)
+        })
     }
 
     pub fn start_calibration(&self) {
@@ -380,6 +406,9 @@ impl AudioEngine {
             // Cancel playback
             return self.stop_voice_test(monitor_output_name);
         }
+        if self.streams.lock().is_none() {
+            return Err("No hay micrófono activo para hacer la prueba".to_string());
+        }
 
         let in_sr = self.meters.sample_rate.load(Ordering::Relaxed).max(8000) as usize;
         let max_samples = in_sr * 2 * 5;
@@ -418,6 +447,13 @@ impl AudioEngine {
             let _ = self.set_monitor_enabled(monitor_output_name, false);
         }
         Ok(())
+    }
+
+    /// Abort a running test without touching the monitor (the user just chose its state).
+    pub fn cancel_voice_test(&self) {
+        self.voice_test_buf.lock().samples.clear();
+        self.meters.voice_test_mode.store(0, Ordering::SeqCst);
+        self.meters.voice_test_progress.store((0.0_f32).to_bits(), Ordering::Relaxed);
     }
 
     pub fn poll_voice_test_cleanup(&self, monitor_output_name: Option<&str>) {
@@ -459,7 +495,7 @@ impl AudioEngine {
                     active.in_sr,
                     Arc::clone(&self.params),
                     false,
-                    None,
+                    Some(Arc::clone(&self.meters)),
                 )
                 .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
                 {
@@ -491,6 +527,28 @@ impl AudioEngine {
         monitor_output_name: Option<&str>,
         monitor_enabled: bool,
     ) -> Result<String, String> {
+        let _guard = self.routing.lock();
+        let result = self.open_streams(
+            input_name,
+            main_output_name,
+            monitor_output_name,
+            monitor_enabled,
+        );
+        if result.is_err() {
+            // Keep the watchdog retrying instead of staying silently stopped
+            self.meters.stream_error.store(true, Ordering::Relaxed);
+            *self.status_message.lock() = "Sin audio · reintentando".to_string();
+        }
+        result
+    }
+
+    fn open_streams(
+        &self,
+        input_name: Option<&str>,
+        main_output_name: Option<&str>,
+        monitor_output_name: Option<&str>,
+        monitor_enabled: bool,
+    ) -> Result<String, String> {
         // Drop previous streams before opening new ones
         self.stop();
 
@@ -510,6 +568,28 @@ impl AudioEngine {
         let rb_cap = ((in_sr as usize) * 2 * 120) / 1000;
 
         let main_dev = find_output_device(main_output_name);
+
+        let named = |n: Option<&str>| {
+            n.filter(|v| !v.is_empty() && *v != "default" && *v != "none")
+                .map(str::to_string)
+        };
+        let mut missing = Vec::new();
+        let input_fallback = named(input_name).filter(|n| *n != in_dev_name);
+        if let Some(n) = &input_fallback {
+            missing.push((n.clone(), true));
+        }
+        if main_dev.is_none() {
+            if let Some(n) = named(main_output_name) {
+                missing.push((n, false));
+            }
+        }
+        if monitor_enabled && find_output_device(monitor_output_name).is_none() {
+            if let Some(n) = named(monitor_output_name) {
+                missing.push((n, false));
+            }
+        }
+        *self.missing.lock() = missing;
+        let wants_main = main_output_name.is_some_and(|v| !v.is_empty() && v != "none");
         let mon_dev = if monitor_enabled {
             find_output_device(monitor_output_name)
         } else {
@@ -548,7 +628,7 @@ impl AudioEngine {
                 in_sr,
                 Arc::clone(&self.params),
                 false,
-                None,
+                Some(Arc::clone(&self.meters)),
             )
             .and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string()))
             {
@@ -608,7 +688,6 @@ impl AudioEngine {
             SampleFormat::I16 => in_dev.build_input_stream(
                 &in_config,
                 move |data: &[i16], _| {
-                    let mon_prod_cb = Arc::clone(&mon_prod_cb);
                     handle_input_samples(
                         data.iter().map(|&s| s as f32 / 32768.0),
                         in_ch,
@@ -630,7 +709,6 @@ impl AudioEngine {
             SampleFormat::U16 => in_dev.build_input_stream(
                 &in_config,
                 move |data: &[u16], _| {
-                    let mon_prod_cb = Arc::clone(&mon_prod_cb);
                     handle_input_samples(
                         data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0),
                         in_ch,
@@ -657,7 +735,11 @@ impl AudioEngine {
             .play()
             .map_err(|e| format!("No se pudo iniciar captura del micrófono: {e}"))?;
 
-        let status = if mon_out_stream.is_some() {
+        let status = if wants_main && main_out_stream.is_none() {
+            "En vivo · Sin salida B".to_string()
+        } else if input_fallback.is_some() {
+            "En vivo · Otro micrófono".to_string()
+        } else if mon_out_stream.is_some() {
             "En vivo · Escuchándote".to_string()
         } else {
             "En vivo".to_string()
@@ -690,14 +772,13 @@ fn handle_input_samples<I: Iterator<Item = f32>>(
     calibrating: &AtomicBool,
     calib_samples: &Mutex<Vec<f32>>,
     voice_test_buf: &Mutex<VoiceTestState>,
-    mut main_prod: Option<&mut ringbuf::HeapProd<f32>>,
+    main_prod: Option<&mut ringbuf::HeapProd<f32>>,
     mon_prod_slot: &Mutex<Option<ringbuf::HeapProd<f32>>>,
 ) {
     scratch.clear();
     let ch = in_channels.max(1);
     let mut iter = samples_iter;
-    loop {
-        let Some(first) = iter.next() else { break };
+    while let Some(first) = iter.next() {
         if ch == 1 {
             scratch.push(first);
             scratch.push(first);
@@ -750,7 +831,7 @@ fn handle_input_samples<I: Iterator<Item = f32>>(
     }
 
     // Bus B (Korabus) always receives live processed audio uninterrupted
-    if let Some(prod) = main_prod.as_deref_mut() {
+    if let Some(prod) = main_prod {
         let _ = prod.push_slice(scratch);
     }
 
@@ -793,6 +874,8 @@ fn handle_input_samples<I: Iterator<Item = f32>>(
                 }
             }
         }
+        // Playback finished: stay quiet until the monitor is restored
+        3 => {}
         _ => {
             if let Some(mut guard) = mon_prod_slot.try_lock() {
                 if let Some(prod) = guard.as_mut() {
@@ -828,7 +911,29 @@ fn build_output_stream(
     let mut next_l = 0.0_f32;
     let mut next_r = 0.0_f32;
 
+    // Bus volume: converted only when it changes, then smoothed so faders never crackle
+    let gain_coeff = 1.0 - (-1.0 / (0.008 * out_sr.max(8000) as f32)).exp();
+    let bus_target = move |params: &AtomicDspParams| {
+        if !is_bus_b {
+            params.bus_a_gain_db.load(Ordering::Relaxed)
+        } else if params.bus_b_enabled.load(Ordering::Relaxed) {
+            params.bus_b_gain_db.load(Ordering::Relaxed)
+        } else {
+            f32::NEG_INFINITY.to_bits()
+        }
+    };
+    let mut target_bits = bus_target(&params);
+    let mut target_gain = db_to_linear(f32::from_bits(target_bits));
+    let mut bus_gain = target_gain;
+
     let mut pull_stereo_frame = move || -> (f32, f32) {
+        let bits = bus_target(&params);
+        if bits != target_bits {
+            target_bits = bits;
+            target_gain = db_to_linear(f32::from_bits(bits));
+        }
+        bus_gain += (target_gain - bus_gain) * gain_coeff;
+
         // Trim excess drift if consumer fell behind
         let len = cons.occupied_len();
         if len > max_queued_samples {
@@ -839,15 +944,6 @@ fn build_output_stream(
         if in_sr == out_sr {
             let l_raw = cons.try_pop().unwrap_or(0.0);
             let r_raw = cons.try_pop().unwrap_or(l_raw);
-            let bus_gain = if is_bus_b {
-                if params.bus_b_enabled.load(Ordering::Relaxed) {
-                    db_to_linear(f32::from_bits(params.bus_b_gain_db.load(Ordering::Relaxed)))
-                } else {
-                    0.0
-                }
-            } else {
-                db_to_linear(f32::from_bits(params.bus_a_gain_db.load(Ordering::Relaxed)))
-            };
             return (
                 (l_raw * bus_gain).clamp(-0.98, 0.98),
                 (r_raw * bus_gain).clamp(-0.98, 0.98),
@@ -865,15 +961,6 @@ fn build_output_stream(
         let mut l = cur_l + (next_l - cur_l) * t;
         let mut r = cur_r + (next_r - cur_r) * t;
         frac_pos += ratio;
-        let bus_gain = if is_bus_b {
-            if params.bus_b_enabled.load(Ordering::Relaxed) {
-                db_to_linear(f32::from_bits(params.bus_b_gain_db.load(Ordering::Relaxed)))
-            } else {
-                0.0
-            }
-        } else {
-            db_to_linear(f32::from_bits(params.bus_a_gain_db.load(Ordering::Relaxed)))
-        };
         l = (l * bus_gain).clamp(-0.98, 0.98);
         r = (r * bus_gain).clamp(-0.98, 0.98);
         (l, r)
